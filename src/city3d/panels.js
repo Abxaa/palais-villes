@@ -27,9 +27,10 @@ const FRAME = 0.25;      // m, épaisseur du cadre
 // Mise à l'échelle selon la distance : en dessous de REFERENCE_DISTANCE, le
 // panneau garde sa taille réelle. Au-delà, il grandit proportionnellement et
 // garde donc à peu près la même taille à l'écran. Il s'élève aussi au-dessus
-// des toits. MAX_SCALE évite des panneaux démesurés.
-const REFERENCE_DISTANCE = 60;
-const MAX_SCALE = 25;
+// des toits. MAX_SCALE évite des panneaux démesurés : sur le plateau, ils
+// restent des « pions », à l'échelle du quartier.
+const REFERENCE_DISTANCE = 90;
+const MAX_SCALE = 9;
 
 const COLORS = { frame: 0x2b2f36, selected: 0xb4532a, pole: 0xb4532a };
 
@@ -41,7 +42,7 @@ const poleMaterial = new LineBasicMaterial({ color: COLORS.pole, fog: false });
 /**
  * @param {{ scene, camera, domElement: HTMLElement, onFrame: (fn) => void, invalidate: () => void }} scene3d
  * @param {{
- *   onPlaceClick: (id: string | null) => void,   // null = clic dans le vide
+ *   onPlaceClick: (id: string | null, event: PointerEvent) => void,   // null = clic dans le vide
  * }} handlers
  */
 export function createPanelLayer(scene3d, handlers) {
@@ -52,6 +53,8 @@ export function createPanelLayer(scene3d, handlers) {
 
   /** id → entrée (voir createEntry) */
   const entries = new Map();
+  // Seuls les lieux du quartier affiché sont posés sur le plateau.
+  let isOnBoard = () => true;
 
   function createEntry(place) {
     const anchor = new Group();
@@ -163,6 +166,7 @@ export function createPanelLayer(scene3d, handlers) {
         entry.number = number;
       }
       setSelected(entry, place.id === selectedId);
+      entry.anchor.visible = isOnBoard(place);
     });
 
     for (const [id, entry] of entries) {
@@ -174,19 +178,23 @@ export function createPanelLayer(scene3d, handlers) {
     scene3d.invalidate();
   }
 
+  /** Change le filtre « ce lieu est-il sur le plateau ? » (nouveau quartier affiché). */
+  function setBoardFilter(fn) {
+    isOnBoard = fn;
+    for (const entry of entries.values()) entry.anchor.visible = isOnBoard(entry.place);
+    scene3d.invalidate();
+  }
+
   // À chaque image : orienter les panneaux vers la caméra et ajuster leur taille.
   scene3d.onFrame(() => {
     for (const { anchor, pole, board } of entries.values()) {
-      const dx = camera.position.x - anchor.position.x;
-      const dz = camera.position.z - anchor.position.z;
       const distance = camera.position.distanceTo(anchor.position);
       const s = Math.min(MAX_SCALE, Math.max(1, distance / REFERENCE_DISTANCE));
 
-      // Rotation autour de l'axe vertical seulement (« billboard cylindrique ») :
-      // le panneau regarde vers la caméra mais reste droit. Un PlaneGeometry
-      // fait face à +z par défaut ; atan2(dx, dz) donne l'angle qui le tourne
-      // vers la caméra.
-      board.rotation.y = Math.atan2(dx, dz);
+      // Le panneau prend l'orientation de la caméra : il est toujours vu de
+      // face, comme une carte à jouer que l'on tendrait vers le joueur. Vu d'en
+      // haut, un panneau resté vertical serait écrasé et illisible.
+      board.quaternion.copy(camera.quaternion);
       board.scale.setScalar(s);
       board.position.y = BASE_HEIGHT * s;
       pole.scale.y = BASE_HEIGHT * s;
@@ -209,7 +217,7 @@ export function createPanelLayer(scene3d, handlers) {
       -((event.clientY - rect.top) / rect.height) * 2 + 1,
     );
     raycaster.setFromCamera(pointer, camera);
-    const targets = [...entries.values()].flatMap((e) => [e.card, e.frame]);
+    const targets = [...entries.values()].filter((e) => e.anchor.visible).flatMap((e) => [e.card, e.frame]);
     return raycaster.intersectObjects(targets, false)[0]?.object.userData.placeId ?? null;
   }
 
@@ -222,7 +230,7 @@ export function createPanelLayer(scene3d, handlers) {
   domElement.addEventListener('pointerup', (e) => {
     if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
     // id vaut null pour un clic dans le vide : on désélectionne, comme sur la carte 2D.
-    handlers.onPlaceClick(placeAt(e));
+    handlers.onPlaceClick(placeAt(e), e);
   });
   // Curseur « main » au survol d'un panneau (seulement si aucun bouton n'est enfoncé)
   domElement.addEventListener('pointermove', (e) => {
@@ -230,5 +238,5 @@ export function createPanelLayer(scene3d, handlers) {
     domElement.style.cursor = placeAt(e) ? 'pointer' : '';
   });
 
-  return { render };
+  return { render, setBoardFilter };
 }

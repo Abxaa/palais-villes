@@ -13,7 +13,7 @@ en commençant par Paris.
 | 3D | **three.js** | Standard de fait pour WebGL. `EdgesGeometry` donne directement les arêtes des bâtiments. |
 | Bâtiments et sol | **BD TOPO (IGN)** via le WFS de la Géoplateforme (OSM/Overpass possible plus tard pour d'autres villes) | La BD TOPO a des hauteurs fiables sur Paris, et aussi les rues (avec nom officiel et largeur), l'eau et la végétation. OSM est universel, mais ses hauteurs sont incomplètes. Le sol est supposé plat (le dénivelé est ignoré). |
 | Lisibilité de la 3D | Ombrage précalculé par sommet, lignes d'étage, fenêtres en shader, sol coloré, arbres, noms de rues, quais, ponts, flèches | Tout est calculé au chargement, sauf les fenêtres, calculées pixel par pixel par le GPU : des milliers de fenêtres sans aucun sommet en plus. |
-| Fluidité (puce graphique intégrée) | Rendu à la demande, tuiles de 400/800 m avec niveau de détail, brouillard proche en marche, résolution adaptative | On ne dessine que si l'image change, et seulement ce qui est proche. Si ça rame encore, on dessine moins de pixels. `?fps` dans l'adresse affiche un compteur. |
+| Fluidité (puce graphique intégrée) | Rendu à la demande, tuiles de 400/800 m avec niveau de détail, caméra qui reste au-dessus du plateau, résolution adaptative | On ne dessine que si l'image change, et seulement ce qui est proche. Si ça rame encore, on dessine moins de pixels. `?fps` dans l'adresse affiche un compteur. |
 | Stockage | **IndexedDB** | Stocke des `Blob` (images) et beaucoup de données. `localStorage` est limité à ~5 Mo et ne prend que du texte. |
 
 ## Principe central : une seule source de vérité
@@ -48,7 +48,7 @@ src/
   utils/image.js        redimensionnement des images          (étape 1)
   utils/geo.js          point dans polygone, rectangle englobant (étape 2)
   city3d/               chargé à la demande (import dynamique)
-    cityView.js         barre d'outils 3D et orchestration     (étape 2)
+    cityView.js         plateau 3D : barre d'outils, chargement, ajout de lieux par clic (étape 2)
     quarters.js         liste des quartiers                    (étape 2)
     projection.js       lng/lat → mètres locaux (origine : Notre-Dame) (étape 2)
     wfs.js              accès générique au WFS IGN (pagination, rectangle)
@@ -58,13 +58,11 @@ src/
     facadeMaterial.js   fenêtres, vitrines et baies d'église peintes par le GPU (shader)
     structures.js       murs des quais, ponts (tablier, parapets), flèches, cheminées
     ground.js           sol : chaussées, Seine, verdure, arbres, noms de rues
-    walkMask.js         grille « eau / route » : on ne marche pas sur la Seine, sauf sur les ponts
-    scene3d.js          scène, caméra, MapControls, rendu à la demande, niveau de détail (étape 2)
+    board.js            le plateau : dessus (pochoir/stencil qui découpe le sol au contour), socle, table, ombre
+    scene3d.js          scène, caméra limitée au plateau, clic sur le sol, rendu à la demande, niveau de détail (étape 2)
     quality.js          résolution adaptative, compteur ?fps
     panels.js           lieux en panneaux 3D, clic → sélection (étape 3)
     placeCard.js        image + titre dessinés en texture     (étape 3)
-    walkControls.js     marche à la première personne (glisser pour regarder, ZQSD/WASD) (étape 4)
-    footprints.js       « ce point est-il dans un bâtiment ? » : collisions, atterrissage (étape 4)
   route/routePlayer.js  lecture du parcours, étape par étape   (étape 4)
 
 Le parcours est l'ordre de la liste des lieux (réordonnable avec ▲▼).
@@ -85,3 +83,19 @@ Le parcours est l'ordre de la liste des lieux (réordonnable avec ▲▼).
   createdAt, updatedAt
 }
 ```
+
+## Le plateau 3D
+
+La vue 3D présente **un quartier à la fois**, comme une tuile de jeu de plateau posée sur une table.
+On l'ouvre en cliquant sur un quartier de la carte 2D (bulle « Ouvrir le plateau »), ou depuis la liste.
+
+- **Découpe au contour.** Rues, eau et verdure débordent du quartier. Plutôt que de couper des milliers
+  de polygones, le dessus du plateau marque ses pixels dans le *stencil buffer* (un pochoir) et les
+  couches du sol ne sont dessinées que là. Arbres, noms de rues, quais et ponts sont filtrés par un test
+  « point dans le quartier ».
+- **Caméra.** Inclinaison limitée à 65°, distance bornée, et le point regardé reste au-dessus du plateau :
+  on tourne autour de la table sans jamais descendre dans les rues. La marche (ZQSD) a été retirée ;
+  elle reste disponible dans l'historique git (commit `cf71517`).
+- **Ajouter un lieu.** En mode ajout, un clic lance un rayon depuis la caméra jusqu'au plan du sol (y = 0) ;
+  le point touché, s'il est dans le quartier, devient le nouveau lieu.
+- Seuls les lieux du quartier affiché sont posés sur le plateau ; le parcours ouvre le plateau de chaque étape.

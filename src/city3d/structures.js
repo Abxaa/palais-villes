@@ -33,12 +33,21 @@ const MIN_SPIRE = 3;   // m : en dessous, le « clocher » ne dépasse pas vraim
 /**
  * @param {object} context  (contextLoader.js)
  * @param {Array<{ height: number, groundAltitude: number | null, polygons: number[][][][] }>} buildings
+ * @param {(x: number, z: number) => boolean} inside  ce point est-il sur le plateau ?
  * @returns {{ tile: { edges, floors, faces }, quays: Mesh }}
  */
-export function buildStructures(context, buildings) {
+export function buildStructures(context, buildings, inside) {
   const out = { edges: [], edgeColors: [], faces: [], faceColors: [], facade: [] };
 
-  for (const polygon of context.bridges) addBridge(polygon, context.water, out);
+  for (const polygon of context.bridges) {
+    // On ne garde que les ponts entièrement sur le plateau : un tablier
+    // dépasserait du bord comme un plongeoir.
+    const onBoard = polygon[0].every(([lng, lat]) => {
+      const p = toLocal(lng, lat);
+      return inside(p.x, p.z);
+    });
+    if (onBoard) addBridge(polygon, context.water, out);
+  }
   for (const tower of context.towers) addTower(tower, buildings, out);
 
   return {
@@ -47,13 +56,13 @@ export function buildStructures(context, buildings) {
       floors: toGeometry([]),
       faces: faceGeometry(out.faces, out.faceColors, out.facade),
     },
-    quays: quayWalls(context.water),
+    quays: quayWalls(context.water, inside),
   };
 }
 
 // --- Quais ------------------------------------------------------------------------
 
-function quayWalls(water) {
+function quayWalls(water, inside) {
   const positions = [];
   const colors = [];
   for (const { polygon, depth } of water) {
@@ -69,6 +78,7 @@ function quayWalls(water) {
         // three.js n'affiche une face que du côté où ses sommets tournent dans
         // le sens inverse des aiguilles d'une montre (side: FrontSide). On
         // ordonne donc a et b pour que ce côté soit celui de l'eau.
+        if (!inside((a.x + b.x) / 2, (a.y + b.y) / 2)) continue; // hors du plateau
         if (!waterInside) [a, b] = [b, a];
         positions.push(
           a.x, -depth, a.y, b.x, -depth, b.y, b.x, 0, b.y,

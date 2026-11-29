@@ -23,19 +23,24 @@ let addMode = false;
 function setAddMode(on) {
   addMode = on;
   mapView.setAddMode(on);
+  cityView?.setAddMode(on); // on peut aussi poser un lieu sur le plateau 3D
   sidebar.setAddMode(on);
+}
+
+/** Un lieu vient d'être posé (sur la carte ou sur le plateau). */
+function addPlaceAt(lngLat) {
+  store.addPlace(lngLat);
+  setAddMode(false);
+  sidebar.focusTitle();
 }
 
 const mapView = createMapView(document.getElementById('map'), {
   onMapClick(lngLat) {
-    if (addMode) {
-      store.addPlace(lngLat);
-      setAddMode(false);
-      sidebar.focusTitle();
-    } else {
-      store.selectPlace(null); // un clic dans le vide désélectionne
-    }
+    if (addMode) addPlaceAt(lngLat);
+    else store.selectPlace(null); // un clic dans le vide désélectionne
   },
+  // « Ouvrir le plateau » dans la bulle d'un quartier
+  onQuarterOpen: (code) => setView('3d', { quarterCode: code }),
   onMarkerClick: (id) => store.selectPlace(id),
   onMarkerMoved(id, lngLat) {
     store.updatePlace(id, lngLat);
@@ -61,8 +66,7 @@ const player = createRoutePlayer({
 
 const sidebar = createSidebar(document.getElementById('sidebar'), {
   onAddToggle() {
-    // On pose les lieux sur la carte 2D : on y revient si besoin.
-    if (currentView !== 'map') setView('map');
+    // Le lieu se pose sur la vue affichée : la carte 2D ou le plateau 3D.
     setAddMode(!addMode);
   },
   onSelect(id) {
@@ -127,7 +131,7 @@ const sidebar = createSidebar(document.getElementById('sidebar'), {
   },
 });
 
-// --- Bascule entre carte 2D et vue 3D -------------------------------------
+// --- Bascule entre carte 2D et plateau 3D -------------------------------------
 //
 // La vue 3D (avec three.js, environ 700 Ko) n'est chargée qu'au premier
 // passage sur l'onglet 3D, grâce à import(). Vite en fait un fichier séparé
@@ -142,8 +146,13 @@ const view3dEl = document.getElementById('view3d');
 
 tabs.forEach((tab) => tab.addEventListener('click', () => setView(tab.dataset.view)));
 
-async function setView(view) {
-  if (view === currentView) return;
+/**
+ * @param {'map' | '3d'} view
+ * @param {{ quarterCode?: number }} options  quartier à ouvrir en plateau
+ */
+async function setView(view, { quarterCode = null } = {}) {
+  if (view === currentView && quarterCode === null) return;
+  if (addMode) setAddMode(false); // le mode ajout ne survit pas à un changement de vue
   currentView = view;
   tabs.forEach((tab) => tab.setAttribute('aria-selected', String(tab.dataset.view === view)));
   // On masque avec visibility (et non display: none) : la vue cachée garde sa
@@ -152,10 +161,12 @@ async function setView(view) {
   view3dEl.classList.toggle('is-hidden', view !== '3d');
 
   if (view === '3d') {
-    if (addMode) setAddMode(false);
     try {
       cityViewPromise ??= import('./city3d/cityView.js')
-        .then((m) => m.createCityView(view3dEl, { onPlaceClick: (id) => store.selectPlace(id) }))
+        .then((m) => m.createCityView(view3dEl, {
+          onPlaceClick: (id) => store.selectPlace(id),
+          onBoardAdd: addPlaceAt,
+        }))
         .then((created) => {
           // La vue 3D devient un abonné du store, exactement comme la carte 2D.
           created.renderPlaces(store.getState());
@@ -166,7 +177,7 @@ async function setView(view) {
       await cityViewPromise;
       // L'utilisateur a pu revenir sur la carte pendant le chargement.
       if (currentView !== '3d') return;
-      cityView.show(mapView.getCenter());
+      cityView.show(mapView.getCenter(), quarterCode);
       // Parcours en cours : on se place directement sur l'étape actuelle.
       if (player.isActive()) {
         const { places, selectedId } = store.getState();
@@ -188,13 +199,11 @@ async function setView(view) {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (addMode) setAddMode(false);
-    else if (cityView?.isWalking()) cityView.stopWalking();
     else if (player.isActive()) player.stop();
     return;
   }
-  // Raccourcis du parcours, sauf pendant la marche (les flèches servent à
-  // avancer) ou la saisie d'un texte.
-  if (!player.isActive() || cityView?.isWalking()) return;
+  // Raccourcis du parcours, sauf pendant la saisie d'un texte.
+  if (!player.isActive()) return;
   if (e.target.closest('input, textarea, select')) return;
   // Espace sur un bouton déjà sélectionné l'« appuie » : on laisse faire le navigateur.
   if (e.key === ' ' && e.target.closest('button')) return;

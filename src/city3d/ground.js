@@ -4,21 +4,27 @@
 // Pour éviter le scintillement entre couches superposées (« z-fighting »), on
 // ne compte pas sur la profondeur : les couches du sol n'écrivent pas dans le
 // tampon de profondeur (depthWrite: false) et sont dessinées dans un ordre
-// imposé (renderOrder) : sol, puis végétation, puis eau, puis chaussées. Les
-// bâtiments, dessinés ensuite, passent naturellement par-dessus.
+// imposé (renderOrder) : dessus du plateau, puis végétation, puis eau, puis
+// chaussées. Les bâtiments, dessinés ensuite, passent naturellement par-dessus.
+//
+// Ces couches débordent du quartier (une rue continue au-delà de la limite).
+// Elles ne sont dessinées que là où le dessus du plateau a marqué le pochoir
+// (stencil, voir board.js) : elles s'arrêtent donc net au bord du plateau.
+// Les arbres et les noms de rues, eux, sont simplement filtrés : on ne garde
+// que ceux qui sont dans le quartier.
 //
 // Comme pour les bâtiments, chaque couche est une seule géométrie fusionnée.
 
 import {
-  BufferGeometry, CanvasTexture, DoubleSide, Float32BufferAttribute, Group, LineBasicMaterial,
+  BufferGeometry, CanvasTexture, DoubleSide, EqualStencilFunc, Float32BufferAttribute, Group, LineBasicMaterial,
   LineSegments, Mesh, MeshBasicMaterial, PlaneGeometry, ShapeUtils, SRGBColorSpace, Vector3,
 } from 'three';
+import { STENCIL_REF } from './board.js';
 import { pointInRing } from '../utils/geo.js';
 import { toLocal } from './projection.js';
 import { projectRing, tileKey } from './wireframe.js';
 
 export const GROUND_COLORS = {
-  ground: 0xebe9e3,     // îlots, trottoirs
   road: 0xfaf9f6,       // chaussées, plus claires : on lit le plan des rues
   water: 0xb4cfe0,
   vegetation: 0xd3e2c0,
@@ -37,20 +43,13 @@ const UNLABELED = new Set(['Escalier', 'Sentier', 'Chemin']); // allées de parc
 
 /**
  * @param {{ roads: object[], water: number[][][][], vegetation: number[][][][] }} context  (contextLoader.js)
- * @param {{ x: number, z: number, size: number }} area  centre et taille du quartier, en mètres
+ * @param {(x: number, z: number) => boolean} inside  ce point est-il dans le quartier ?
  * @returns {{ group: Group, labels: Mesh[], trees: LineSegments[], surfaces: Mesh[] }}
  *   trees et surfaces sont découpés en tuiles : scene3d.js masque les tuiles lointaines.
  */
-export function buildGround(context, area) {
+export function buildGround(context, inside) {
   const group = new Group();
   group.name = 'ground';
-
-  // Un grand plan de sol, qui se fond au loin dans le brouillard.
-  const plane = new Mesh(
-    new PlaneGeometry(area.size * 8, area.size * 8).rotateX(-Math.PI / 2).translate(area.x, 0, area.z),
-    layerMaterial(GROUND_COLORS.ground),
-  );
-  plane.renderOrder = -4;
 
   // L'eau tient en quelques polygones : une seule géométrie. Les chaussées et
   // la végétation, bien plus nombreuses, sont rangées par tuiles.
@@ -59,17 +58,21 @@ export function buildGround(context, area) {
     (polygon) => tileKey(...xz(polygon[0][0]), GROUND_TILE));
   const roads = roadMeshes(context.roads);
   const surfaces = [...vegetation, ...roads];
-  const treeTiles = trees(context.vegetation);
-  group.add(plane, ...water, ...surfaces, ...treeTiles);
+  const treeTiles = trees(context.vegetation, inside);
+  group.add(...water, ...surfaces, ...treeTiles);
 
-  const labels = streetLabels(context.roads);
+  const labels = streetLabels(context.roads, inside);
   group.add(...labels);
   return { group, labels, trees: treeTiles, surfaces };
 }
 
 function layerMaterial(color) {
-  return new MeshBasicMaterial({ color, depthWrite: false, side: DoubleSide });
+  return new MeshBasicMaterial({ color, depthWrite: false, side: DoubleSide, ...STENCIL_TEST });
 }
+
+// Test du pochoir : ne dessiner que sur les pixels du dessus du plateau.
+// (Dans three.js, stencilWrite: true active le test du pochoir.)
+const STENCIL_TEST = { stencilWrite: true, stencilRef: STENCIL_REF, stencilFunc: EqualStencilFunc };
 
 /** [lng, lat] → [x, z] en mètres */
 function xz([lng, lat]) {
@@ -160,7 +163,7 @@ function addDisc(positions, c, r) {
  * et un houppier fait de deux cercles verticaux croisés. On les place sur une
  * grille légèrement décalée au hasard, pour éviter un effet « verger ».
  */
-function trees(vegetation) {
+function trees(vegetation, inside) {
   const tiles = new Map(); // arbres rangés par tuile, comme les bâtiments
   let count = 0;
   for (const polygon of vegetation) {
@@ -181,6 +184,7 @@ function trees(vegetation) {
         if (count >= MAX_TREES) break;
         const jx = x + (hash(x, z) - 0.5) * TREE_SPACING * 0.6;
         const jz = z + (hash(z, x) - 0.5) * TREE_SPACING * 0.6;
+        if (!inside(jx, jz)) continue; // hors du plateau
         if (!pointInRing([jx, jz], outer) || holes.some((h) => pointInRing([jx, jz], h))) continue;
         const key = tileKey(jx, jz, GROUND_TILE);
         if (!tiles.has(key)) tiles.set(key, []);
@@ -253,7 +257,7 @@ export function prettyStreetName(raw) {
     .replace(/' /g, "'");
 }
 
-function streetLabels(roads) {
+function streetLabels(roads, inside) {
   // 1. Les candidats : un par tronçon nommé assez long.
   const candidates = [];
   for (const road of roads) {
@@ -264,6 +268,7 @@ function streetLabels(roads) {
     for (let i = 0; i < pts.length - 1; i++) length += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].z - pts[i].z);
     if (length < 25) continue; // trop court pour y écrire
     const { point, angle } = midpoint(pts, length);
+    if (!inside(point.x, point.z)) continue; // hors du plateau
     // Priorité : les rues larges et les longs tronçons d'abord
     candidates.push({ name, point, angle, length, width: road.width, priority: road.width * Math.min(length, 200) });
   }
@@ -336,7 +341,7 @@ function labelMesh(texture, point, angle, piece) {
 
   let material = labelMaterials.get(texture);
   if (!material) {
-    material = new MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false });
+    material = new MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, ...STENCIL_TEST });
     labelMaterials.set(texture, material);
   }
   const mesh = new Mesh(new PlaneGeometry(width, height * scale), material);

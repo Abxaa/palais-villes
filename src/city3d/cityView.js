@@ -1,5 +1,6 @@
-// Vue 3D complète : barre d'outils (quartier, mode marche…), chargement des
-// bâtiments, scène et panneaux des lieux.
+// Vue « plateau » : un quartier présenté comme une tuile de jeu de plateau,
+// avec la barre d'outils (choix du quartier…), le chargement des données, la
+// scène et les panneaux des lieux.
 //
 // Les lieux sont affichés par panels.js à partir du store, comme sur la carte
 // 2D (renderPlaces).
@@ -13,68 +14,71 @@ import { Vector3 } from 'three';
 import { loadQuarters, findQuarterAt } from './quarters.js';
 import { loadQuarterBuildings } from './buildingsLoader.js';
 import { loadContext } from './contextLoader.js';
-import { expandBBox } from './wfs.js';
+import { buildBoard } from './board.js';
 import { buildGround } from './ground.js';
-import { buildWalkMask } from './walkMask.js';
 import { buildStructures } from './structures.js';
 import { buildCityGeometry } from './wireframe.js';
-import { buildFootprints } from './footprints.js';
 import { createScene3D } from './scene3d.js';
 import { createPanelLayer } from './panels.js';
-import { ORIGIN, toLocal } from './projection.js';
+import { ORIGIN, toLocal, toLngLat } from './projection.js';
+import { pointInRing } from '../utils/geo.js';
 
 const fmt = (n) => n.toLocaleString('fr-FR');
 const arrLabel = (n) => (n === 1 ? '1er arrondissement' : `${n}e arrondissement`);
 
-// On charge le sol (rues, eau, végétation) un peu au-delà du quartier, pour
-// voir les rues voisines.
-const CONTEXT_MARGIN = 150; // m
-
 // Point de vue d'une étape du parcours : en retrait et en hauteur, dans
-// l'axe d'arrivée depuis l'étape précédente. On voit ainsi le lieu « droit
-// devant », comme si l'on venait de marcher depuis le précédent.
-const ROUTE_DISTANCE = 55; // m en arrière du lieu
-const ROUTE_HEIGHT = 30;   // m, au-dessus de la plupart des toits parisiens
-const PANEL_CENTER = 7;    // m, hauteur du milieu d'un panneau (voir panels.js)
+// l'axe d'arrivée depuis l'étape précédente, comme penché sur la table.
+const ROUTE_DISTANCE = 260; // m en arrière du lieu
+const ROUTE_HEIGHT = 260;   // m au-dessus du plateau
 
 const HELP = {
-  orbit: 'Glisser : se déplacer · Clic droit : pivoter · Molette : zoom',
-  walk: 'Z Q S D ou ↑ ↓ : avancer · ← → : tourner · Glisser : regarder · Maj : marcher lentement · Échap : survoler',
+  view: 'Glisser : se déplacer · Clic droit : pivoter · Molette : zoom',
+  add: 'Cliquez sur le plateau pour y poser le lieu · Échap : annuler',
 };
 
 /**
  * @param {HTMLElement} root
- * @param {{ onPlaceClick: (id: string | null) => void }} handlers
+ * @param {{
+ *   onPlaceClick: (id: string | null) => void,
+ *   onBoardAdd: (lngLat: { lng: number, lat: number }) => void,
+ * }} handlers
  */
 export async function createCityView(root, handlers) {
   const select = root.querySelector('#quarter-select');
   const hiddenLinesBox = root.querySelector('#hidden-lines');
   const status = root.querySelector('#status3d');
   const retryBtn = root.querySelector('#retry3d');
-  const walkBtn = root.querySelector('#walk-toggle');
   const help = root.querySelector('#help3d');
 
   const scene3d = createScene3D(root.querySelector('#scene3d'));
-  // On clique sur un panneau de la même façon en survol et en marche.
-  const panels = createPanelLayer(scene3d, { onPlaceClick: handlers.onPlaceClick });
+  let addMode = false;
+  let currentQuarter = null; // quartier affiché (ou en cours de chargement)
+
+  const panels = createPanelLayer(scene3d, {
+    onPlaceClick(id, event) {
+      if (!addMode) {
+        handlers.onPlaceClick(id);
+        return;
+      }
+      // Mode ajout : on pose le lieu là où l'on a cliqué, s'il est sur le plateau.
+      const point = scene3d.pickGround(event);
+      if (!point || !currentQuarter) return;
+      const { lng, lat } = toLngLat(point.x, point.z);
+      if (pointInRing([lng, lat], currentQuarter.ring)) handlers.onBoardAdd({ lng, lat });
+    },
+  });
+
   const quarters = await loadQuarters();
   fillSelect(select, quarters);
   /** Données déjà téléchargées { buildings, context }, par code de quartier (en mémoire seulement). */
   const cache = new Map();
   let controller = null;     // pour annuler un chargement en cours
-  let currentCode = null;    // quartier affiché (ou en cours de chargement)
   let lastCenterCode = null; // quartier qui était au centre de la carte 2D
   let focusToken = 0;        // pour ignorer un déplacement de caméra devenu obsolète
 
   select.addEventListener('change', () => showQuarter(Number(select.value)));
   hiddenLinesBox.addEventListener('change', () => scene3d.setHiddenLines(hiddenLinesBox.checked));
-  retryBtn.addEventListener('click', () => showQuarter(currentCode));
-  walkBtn.addEventListener('click', () => {
-    setWalking(scene3d.getMode() !== 'walk');
-    // Le bouton garde le focus après le clic : on le rend à la page, sinon
-    // la touche Espace « rappuierait » dessus.
-    walkBtn.blur();
-  });
+  retryBtn.addEventListener('click', () => showQuarter(currentQuarter?.code));
 
   function setStatus(text, isError = false) {
     status.textContent = text;
@@ -82,23 +86,11 @@ export async function createCityView(root, handlers) {
     retryBtn.hidden = !isError;
   }
 
-  // --- Marche ----------------------------------------------------------------
-
-  function setWalking(on) {
-    scene3d.setMode(on ? 'walk' : 'orbit');
-    updateWalkUi();
-  }
-
-  function updateWalkUi() {
-    const walking = scene3d.getMode() === 'walk';
-    walkBtn.textContent = walking ? 'Survoler' : 'Marcher';
-    walkBtn.classList.toggle('is-active', walking);
-    help.textContent = walking ? HELP.walk : HELP.orbit;
-    // L'aide clignote brièvement pour attirer l'œil sur les nouvelles commandes.
-    help.classList.remove('is-flash');
-    void help.offsetWidth; // force le navigateur à « oublier » l'animation précédente
-    help.classList.add('is-flash');
-    scene3d.domElement.style.cursor = '';
+  function setAddMode(on) {
+    addMode = on;
+    scene3d.domElement.style.cursor = on ? 'crosshair' : '';
+    help.textContent = on ? HELP.add : HELP.view;
+    help.classList.toggle('is-flash', on);
   }
 
   // --- Quartiers ---------------------------------------------------------------
@@ -117,7 +109,7 @@ export async function createCityView(root, handlers) {
   async function loadAndShowQuarter(code) {
     const quarter = quarters.find((q) => q.code === code);
     if (!quarter) return false;
-    currentCode = code;
+    currentQuarter = quarter;
     select.value = String(code);
 
     // Si l'utilisateur change de quartier pendant un chargement, on annule
@@ -132,41 +124,32 @@ export async function createCityView(root, handlers) {
       if (!data) {
         setStatus(`Chargement de ${quarter.name}…`);
         // Bâtiments et sol sont demandés en même temps.
-        const contextBBox = expandBBox(quarter.bbox, CONTEXT_MARGIN);
         const [buildings, context] = await Promise.all([
           loadQuarterBuildings(quarter, {
             signal,
             onProgress: (n, total) => setStatus(`Chargement de ${quarter.name}… ${fmt(n)} / ${fmt(total)}`),
           }),
-          loadContext(contextBBox, { signal }),
+          loadContext(quarter.bbox, { signal }),
         ]);
-        data = { buildings, context, contextBBox };
+        data = { buildings, context };
         cache.set(code, data);
       }
       if (signal.aborted) return false;
-      const { buildings, context, contextBBox } = data;
+      const { buildings, context } = data;
 
+      // « Ce point (en mètres) est-il dans le quartier ? » : sert à découper le
+      // sol, les arbres, les noms de rues et les quais au bord du plateau.
+      const inside = (x, z) => {
+        const { lng, lat } = toLngLat(x, z);
+        return pointInRing([lng, lat], quarter.ring);
+      };
       const outline = quarter.ring.map(([lng, lat]) => toLocal(lng, lat));
-      const sw = toLocal(quarter.bbox.minLng, quarter.bbox.minLat);
-      const ne = toLocal(quarter.bbox.maxLng, quarter.bbox.maxLat);
-      const area = {
-        x: (sw.x + ne.x) / 2,
-        z: (sw.z + ne.z) / 2,
-        size: Math.max(Math.abs(ne.x - sw.x), Math.abs(ne.z - sw.z)),
-      };
-      // Obstacles pour la marche : les bâtiments, et l'eau hors des ponts.
-      const footprints = buildFootprints(buildings);
-      const mask = buildWalkMask(context, contextBBox);
-      const obstacles = {
-        contains: (x, z) => footprints.contains(x, z) || mask.blocked(x, z),
-        indexAt: footprints.indexAt, // ligne de vue à l'atterrissage : bâtiments seulement
-      };
-      // Quais, ponts, flèches : une tuile de plus pour la scène, et les murs des
-      // quais rangés avec le sol.
-      const structures = buildStructures(context, buildings);
-      const ground = buildGround(context, area);
+      const board = buildBoard(outline);
+      const structures = buildStructures(context, buildings, inside);
+      const ground = buildGround(context, inside);
       ground.group.add(structures.quays);
-      scene3d.setCity([...buildCityGeometry(buildings), structures.tile], outline, obstacles, ground);
+      scene3d.setCity([...buildCityGeometry(buildings), structures.tile], board, ground);
+      panels.setBoardFilter((place) => pointInRing([place.lng, place.lat], quarter.ring));
       setStatus(`${quarter.name} (${arrLabel(quarter.arrondissement)}) · ${fmt(buildings.length)} bâtiments`);
       return true;
     } catch (err) {
@@ -181,7 +164,7 @@ export async function createCityView(root, handlers) {
 
   /**
    * Amène la caméra sur un lieu. S'il se trouve dans un autre quartier que
-   * celui qui est affiché, on charge d'abord ce quartier.
+   * celui qui est affiché, on ouvre d'abord le plateau de ce quartier.
    *
    * @param {{ lng: number, lat: number }} place
    * @param {{ route?: boolean, from?: { lng: number, lat: number } | null }} options
@@ -189,13 +172,11 @@ export async function createCityView(root, handlers) {
    */
   async function focusPlace(place, { route = false, from = null } = {}) {
     const token = ++focusToken;
-    setWalking(false); // les vols de caméra se font en survol
-
     const quarter = findQuarterAt(quarters, place.lng, place.lat);
-    if (quarter && quarter.code !== currentCode) {
+    if (quarter && quarter.code !== currentQuarter?.code) {
       const ok = await showQuarter(quarter.code);
       // Échec, autre quartier choisi entre-temps, ou nouvelle demande plus récente
-      if (!ok || currentCode !== quarter.code || token !== focusToken) return;
+      if (!ok || currentQuarter?.code !== quarter.code || token !== focusToken) return;
     } else if (currentLoad) {
       // Le quartier est peut-être encore en chargement. Sa fin recadrerait la
       // caméra et annulerait notre vol : on attend donc qu'il soit terminé.
@@ -209,7 +190,7 @@ export async function createCityView(root, handlers) {
       return;
     }
 
-    // Direction de marche (vecteur unitaire) depuis l'étape précédente.
+    // Direction d'arrivée (vecteur unitaire) depuis l'étape précédente.
     // Pour la première étape, on arrive par défaut depuis le sud (direction -z = nord).
     let dx = 0;
     let dz = -1;
@@ -222,7 +203,7 @@ export async function createCityView(root, handlers) {
       }
     }
     scene3d.flyTo(
-      new Vector3(x, PANEL_CENTER, z),
+      new Vector3(x, 0, z),
       new Vector3(x - dx * ROUTE_DISTANCE, ROUTE_HEIGHT, z - dz * ROUTE_DISTANCE),
     );
   }
@@ -230,25 +211,32 @@ export async function createCityView(root, handlers) {
   // --- Affichage de la vue ----------------------------------------------------
 
   /**
-   * Affiche la vue. On charge le quartier situé au centre de la carte 2D,
-   * mais seulement si la carte a changé de quartier depuis la dernière fois :
-   * un quartier choisi à la main dans la liste n'est pas remplacé.
+   * Affiche la vue.
+   * - `code` donné (quartier cliqué sur la carte) : on ouvre ce plateau ;
+   * - sinon, le quartier au centre de la carte 2D, mais seulement si la carte
+   *   a changé de quartier depuis la dernière fois : un quartier choisi à la
+   *   main dans la liste n'est pas remplacé.
    */
-  function show(mapCenter) {
-    const atCenter = findQuarterAt(quarters, mapCenter.lng, mapCenter.lat);
-    if (atCenter && atCenter.code !== lastCenterCode) {
-      lastCenterCode = atCenter.code;
-      showQuarter(atCenter.code);
-    } else if (currentCode === null) {
-      // Carte centrée hors de Paris : on part de Notre-Dame.
-      const fallback = findQuarterAt(quarters, ORIGIN.lng, ORIGIN.lat) ?? quarters[0];
-      showQuarter(fallback.code);
+  function show(mapCenter, code = null) {
+    if (code !== null) {
+      if (code !== currentQuarter?.code) showQuarter(code);
+      else scene3d.frameBoard(); // même plateau : on recadre la vue d'ensemble
+    } else {
+      const atCenter = findQuarterAt(quarters, mapCenter.lng, mapCenter.lat);
+      if (atCenter && atCenter.code !== lastCenterCode) {
+        lastCenterCode = atCenter.code;
+        showQuarter(atCenter.code);
+      } else if (currentQuarter === null) {
+        // Carte centrée hors de Paris : on part de Notre-Dame.
+        const fallback = findQuarterAt(quarters, ORIGIN.lng, ORIGIN.lat) ?? quarters[0];
+        showQuarter(fallback.code);
+      }
     }
     scene3d.start();
   }
 
   function hide() {
-    setWalking(false);
+    setAddMode(false);
     scene3d.stop();
   }
 
@@ -256,9 +244,8 @@ export async function createCityView(root, handlers) {
     show,
     hide,
     focusPlace,
+    setAddMode,
     renderPlaces: panels.render,
-    isWalking: () => scene3d.getMode() === 'walk',
-    stopWalking: () => setWalking(false),
   };
 }
 

@@ -291,3 +291,9 @@ html, body {
   transform: scale(1.25);
   border-color: var(--accent);
 }
+
+/* Bulle d'un quartier sur la carte 2D */
+.quarter-popup { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; }
+.quarter-popup strong { font-size: 1rem; }
+.quarter-popup span { color: var(--muted); }
+.quarter-popup button { margin-top: 6px; }

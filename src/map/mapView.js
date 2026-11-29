@@ -27,6 +27,7 @@ const PARIS = { center: [2.3488, 48.8534], zoom: 13 }; // [longitude, latitude]
  *   onMapClick: (lngLat: {lng: number, lat: number}) => void,
  *   onMarkerClick: (id: string) => void,
  *   onMarkerMoved: (id: string, lngLat: {lng: number, lat: number}) => void,
+ *   onQuarterOpen: (code: number) => void,   // « Ouvrir le plateau » d'un quartier
  * }} handlers
  */
 export function createMapView(container, handlers) {
@@ -39,13 +40,86 @@ export function createMapView(container, handlers) {
   map.addControl(new maplibregl.NavigationControl(), 'top-right');
   map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
 
+  let addMode = false;
+
   map.on('click', (e) => {
     // Les marqueurs sont des éléments HTML posés au-dessus de la carte : un clic
     // sur l'un d'eux remonte aussi jusqu'à la carte. On l'ignore ici, puisque
     // le marqueur gère déjà son propre clic.
-    if (e.originalEvent.target.closest('.place-marker')) return;
+    if (e.originalEvent.target.closest('.place-marker, .maplibregl-popup')) return;
     handlers.onMapClick({ lng: e.lngLat.lng, lat: e.lngLat.lat });
+    // Hors mode ajout, un clic sur un quartier propose d'ouvrir son plateau.
+    if (!addMode) showQuarterPopup(e);
   });
+
+  // --- Les quartiers : survol et bulle « Ouvrir le plateau » -------------------
+  //
+  // Les 80 quartiers de Paris sont une couche de la carte : MapLibre les
+  // dessine lui-même, comme les rues, à partir du fichier GeoJSON.
+
+  map.on('load', () => {
+    map.addSource('quartiers', {
+      type: 'geojson',
+      data: `${import.meta.env.BASE_URL}data/quartiers-paris.geojson`,
+      promoteId: 'code', // l'attribut « code » sert d'identifiant (pour le survol)
+    });
+    map.addLayer({
+      id: 'quartiers-fill',
+      type: 'fill',
+      source: 'quartiers',
+      paint: {
+        'fill-color': '#b4532a',
+        // « feature-state » : un état que l'on change depuis le code (ici, survolé ou non)
+        'fill-opacity': ['case', ['boolean', ['feature-state', 'hover'], false], 0.14, 0],
+      },
+    });
+    map.addLayer({
+      id: 'quartiers-line',
+      type: 'line',
+      source: 'quartiers',
+      paint: { 'line-color': '#b4532a', 'line-opacity': 0.45, 'line-width': 1.2 },
+    });
+  });
+
+  let hovered = null;
+  const setHover = (code) => {
+    if (hovered !== null) map.setFeatureState({ source: 'quartiers', id: hovered }, { hover: false });
+    hovered = code;
+    if (code !== null) map.setFeatureState({ source: 'quartiers', id: code }, { hover: true });
+  };
+  map.on('mousemove', 'quartiers-fill', (e) => {
+    setHover(e.features[0].id);
+    if (!addMode) map.getCanvas().style.cursor = 'pointer';
+  });
+  map.on('mouseleave', 'quartiers-fill', () => {
+    setHover(null);
+    if (!addMode) map.getCanvas().style.cursor = '';
+  });
+
+  const popup = new maplibregl.Popup({ closeButton: true, maxWidth: '260px' });
+
+  function showQuarterPopup(e) {
+    const feature = map.queryRenderedFeatures(e.point, { layers: ['quartiers-fill'] })[0];
+    if (!feature) return;
+    const { code, nom, arrondissement } = feature.properties;
+    // Contenu construit avec textContent : jamais de HTML venant des données.
+    const box = document.createElement('div');
+    box.className = 'quarter-popup';
+    const title = document.createElement('strong');
+    title.textContent = nom;
+    const sub = document.createElement('span');
+    sub.textContent = arrondissement === 1 ? '1er arrondissement' : `${arrondissement}e arrondissement`;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-primary btn-small';
+    button.textContent = 'Ouvrir le plateau';
+    button.addEventListener('click', () => {
+      popup.remove();
+      handlers.onQuarterOpen(code);
+    });
+    box.append(title, sub, button);
+    popup.setLngLat(e.lngLat).setDOMContent(box).addTo(map);
+  }
 
   /** id → { marker, el, inner, place } : les marqueurs actuellement sur la carte */
   const markers = new Map();
@@ -114,6 +188,8 @@ export function createMapView(container, handlers) {
   }
 
   function setAddMode(on) {
+    addMode = on;
+    if (on) popup.remove();
     map.getCanvas().style.cursor = on ? 'crosshair' : '';
   }
 
