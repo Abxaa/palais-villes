@@ -188,6 +188,7 @@ async function setView(view) {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (addMode) setAddMode(false);
+    else if (cityView?.isWalking()) cityView.stopWalking();
     else if (player.isActive()) player.stop();
     return;
   }

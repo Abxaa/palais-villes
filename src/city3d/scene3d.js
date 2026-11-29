@@ -4,39 +4,61 @@
 //   renderer : dessine dans un <canvas> avec WebGL
 //   scene    : l'arbre des objets à afficher
 //   camera   : le point de vue (perspective, comme un œil)
-//   boucle   : on redessine à chaque image (~60 fois par seconde)
+//   boucle   : on redessine l'image, jusqu'à ~60 fois par seconde
+//
+// Pour rester fluide sur un ordinateur modeste :
+//   - rendu à la demande : on ne redessine que si quelque chose a bougé ;
+//   - niveau de détail : les lignes d'étage, les arbres et les noms de rues
+//     ne sont dessinés que près de la caméra (de loin, ils ne se lisent pas) ;
+//   - en marche, on ne dessine pas au-delà de 800 m (le brouillard les cache) ;
+//   - résolution adaptative (quality.js).
 //
 // Deux modes de navigation, qui pilotent la même caméra :
 //   'orbit' : survol façon carte (MapControls)
 //   'walk'  : marche à la première personne (walkControls.js)
 
 import {
-  BufferGeometry, Color, DoubleSide, Fog, Group, Line, LineBasicMaterial, LineSegments, Mesh,
-  MeshBasicMaterial, PerspectiveCamera, Scene, Vector3, WebGLRenderer,
+  BufferGeometry, Color, Fog, Group, Line, LineBasicMaterial, LineSegments, Mesh,
+  PerspectiveCamera, Scene, Vector3, WebGLRenderer,
 } from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { createWalkControls, EYE_HEIGHT } from './walkControls.js';
+import { disposeLabels, orientLabel } from './ground.js';
+import { createQuality } from './quality.js';
+import { createFacadeMaterial } from './facadeMaterial.js';
 
 const LANDING_DISTANCE = 15; // m : distance d'atterrissage préférée autour du lieu
 const LOOK_HEIGHT = 4;       // m : point visé à l'atterrissage (bas du panneau)
 const LANDING_CLEARANCE = 1.5; // m : distance minimale aux murs à l'atterrissage
 
+// Distances (m) au-delà desquelles on ne dessine plus certains détails
+const DETAIL = {
+  floors: 450,
+  trees: 700,
+  labels: 450,
+  walkView: 800, // en marche : rien au-delà (caché par le brouillard)
+};
+const WALK_FOG = { near: 250, far: DETAIL.walkView };
+
 const COLORS = {
   background: 0xf7f6f3, // même teinte que le panneau latéral
-  lines: 0x2b2f36,
+  floors: 0xb3b6bb,     // lignes d'étage, plus discrètes que les arêtes
   outline: 0xb4532a,    // limite du quartier, couleur d'accent de l'appli
 };
 
 /**
  * @param {HTMLElement} container
- * @param {{ onWalkLockChange?: (locked: boolean) => void }} handlers
  */
-export function createScene3D(container, handlers = {}) {
-  const renderer = new WebGLRenderer({ antialias: true });
-  // Sur un écran haute densité (devicePixelRatio = 2 ou 3), on plafonne à 2 :
-  // au-delà, le coût de calcul grimpe pour un gain invisible.
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+export function createScene3D(container) {
+  const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   container.append(renderer.domElement);
+  const quality = createQuality(renderer, container);
+
+  // Rendu à la demande : tout ce qui change l'image appelle invalidate().
+  let needsRender = true;
+  const invalidate = () => {
+    needsRender = true;
+  };
 
   const scene = new Scene();
   scene.background = new Color(COLORS.background);
@@ -50,7 +72,14 @@ export function createScene3D(container, handlers = {}) {
   // MapControls : glisser = se déplacer, clic droit = pivoter, molette = zoom.
   const controls = new MapControls(camera, renderer.domElement);
   controls.enableDamping = true;                // mouvement amorti, plus doux
+  // L'amortissement fait « glisser » la vue après le relâchement du bouton.
+  // Par défaut (0,05), elle glisse longtemps et paraît savonneuse ; à 0,25,
+  // elle s'arrête presque aussitôt, tout en restant douce.
+  controls.dampingFactor = 0.25;
+  controls.rotateSpeed = 0.5; // pivoter (clic droit) : deux fois moins sensible
+  controls.zoomSpeed = 0.6;   // molette : des crans plus petits
   controls.maxPolarAngle = Math.PI / 2 - 0.05;  // ne jamais passer sous le sol
+  controls.addEventListener('change', invalidate);
 
   // Empreintes des bâtiments du quartier affiché (voir footprints.js)
   let obstacles = null;
@@ -72,58 +101,75 @@ export function createScene3D(container, handlers = {}) {
     return true;
   }
 
-  const walk = createWalkControls(camera, renderer.domElement, {
-    onLockChange: (locked) => handlers.onWalkLockChange?.(locked),
-    isBlocked,
-  });
+  const walk = createWalkControls(camera, renderer.domElement, { isBlocked });
   let mode = 'orbit';
 
   // Les matériaux sont partagés par tous les quartiers : on les crée une fois.
-  const lineMaterial = new LineBasicMaterial({ color: COLORS.lines });
+  // vertexColors : la couleur vient de chaque sommet (voir wireframe.js), ce
+  // qui permet l'ombrage des murs et le trait brique des monuments.
+  const lineMaterial = new LineBasicMaterial({ vertexColors: true });
+  const floorMaterial = new LineBasicMaterial({ color: COLORS.floors });
   const outlineMaterial = new LineBasicMaterial({ color: COLORS.outline });
-  const faceMaterial = new MeshBasicMaterial({
-    color: COLORS.background,
-    side: DoubleSide,
-    // Les faces et leurs propres arêtes sont exactement à la même profondeur,
-    // ce qui produit un scintillement (« z-fighting »). On recule légèrement
-    // les faces pour que les arêtes gagnent toujours.
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
-  });
+  // Murs et toits, avec les fenêtres peintes par le GPU (facadeMaterial.js)
+  const faceMaterial = createFacadeMaterial();
 
-  let city = null; // Group contenant le quartier affiché
+  let city = null;   // Group contenant le quartier affiché
+  let labels = [];   // noms de rues, réorientés à chaque image
+  let tiles = [];    // { faces, floors, edges, center, radius } : une entrée par tuile de 400 m
+  let trees = [];    // tuiles d'arbres { object, center, radius }
+  let surfaces = []; // tuiles de chaussées et de végétation { object, center, radius }
   let hiddenLines = true;
+  let cityFog = { near: 500, far: 3000 }; // brouillard du survol, réglé par quartier
 
   /**
-   * @param {{ edges: BufferGeometry, faces: BufferGeometry }} geometry
+   * @param {Array<{ edges: BufferGeometry, floors: BufferGeometry, faces: BufferGeometry }>} tileGeometries  (wireframe.js)
    * @param {Array<{ x: number, z: number }>} outline  contour du quartier, en mètres
    * @param {{ contains: (x: number, z: number) => boolean }} footprints  pour la marche
+   * @param {{ group: Group, labels: Mesh[], trees: LineSegments[] } | null} ground  sol du quartier (ground.js)
    * @param {{ frame?: boolean }} options  frame: false pour ne pas recadrer la caméra
    */
-  function setCity({ edges, faces }, outline, footprints, { frame = true } = {}) {
+  function setCity(tileGeometries, outline, footprints, ground, { frame = true } = {}) {
     clearCity();
     obstacles = footprints;
+    city = new Group();
 
-    const facesMesh = new Mesh(faces, faceMaterial);
-    facesMesh.visible = hiddenLines;
-    facesMesh.name = 'faces';
+    for (const { edges, floors, faces } of tileGeometries) {
+      const facesMesh = new Mesh(faces, faceMaterial);
+      const floorLines = new LineSegments(floors, floorMaterial);
+      const edgeLines = new LineSegments(edges, lineMaterial);
+      city.add(facesMesh, floorLines, edgeLines);
+      // Sphère englobante de la tuile : sert au tri par distance (niveau de détail)
+      edges.computeBoundingSphere();
+      const { center, radius } = edges.boundingSphere;
+      tiles.push({ faces: facesMesh, floors: floorLines, edges: edgeLines, center, radius });
+    }
 
     // Contour du quartier, très légèrement au-dessus du sol pour rester visible.
     const outlineGeometry = new BufferGeometry().setFromPoints(
       outline.map((p) => new Vector3(p.x, 0.3, p.z)),
     );
 
-    city = new Group();
-    city.add(facesMesh, new LineSegments(edges, lineMaterial), new Line(outlineGeometry, outlineMaterial));
+    city.add(new Line(outlineGeometry, outlineMaterial));
+    if (ground) {
+      city.add(ground.group);
+      labels = ground.labels;
+      const withSphere = (object) => {
+        object.geometry.computeBoundingSphere();
+        const { center, radius } = object.geometry.boundingSphere;
+        return { object, center, radius };
+      };
+      trees = ground.trees.map(withSphere);
+      surfaces = ground.surfaces.map(withSphere);
+    }
     scene.add(city);
+    invalidate();
 
     outlineGeometry.computeBoundingBox();
     const box = outlineGeometry.boundingBox;
     const size = Math.max(box.max.x - box.min.x, box.max.z - box.min.z);
     controls.maxDistance = size * 3;
-    scene.fog.near = size * 0.8;
-    scene.fog.far = size * 2.5;
+    cityFog = { near: size * 0.8, far: size * 2.5 };
+    if (mode === 'orbit') applyFog(cityFog);
     if (frame && mode === 'orbit') {
       // Vue plongeante depuis le sud, centrée sur le quartier
       const center = box.getCenter(new Vector3());
@@ -139,14 +185,54 @@ export function createScene3D(container, handlers = {}) {
     scene.remove(city);
     // three.js ne libère pas tout seul la mémoire du GPU : il faut appeler
     // dispose() sur chaque géométrie devenue inutile.
+    // Les matériaux du sol sont propres à chaque quartier : on les libère aussi.
+    city.getObjectByName('ground')?.traverse((obj) => {
+      if (!labels.includes(obj)) obj.material?.dispose();
+    });
     city.traverse((obj) => obj.geometry?.dispose());
+    disposeLabels(labels);
+    labels = [];
+    tiles = [];
+    trees = [];
+    surfaces = [];
     city = null;
   }
 
   function setHiddenLines(on) {
     hiddenLines = on;
-    const faces = city?.getObjectByName('faces');
-    if (faces) faces.visible = on;
+    // Sans faces, les lignes d'étage de tous les bâtiments se superposeraient
+    // en un fouillis illisible : updateDetails les masque avec elles.
+    invalidate();
+  }
+
+  function applyFog({ near, far }) {
+    scene.fog.near = near;
+    scene.fog.far = far;
+  }
+
+  // --- Niveau de détail ----------------------------------------------------------
+  //
+  // Avant chaque image, on décide quoi dessiner selon la distance de la caméra
+  // à chaque tuile (distance au bord de sa sphère englobante).
+  function updateDetails() {
+    const walking = mode === 'walk';
+    const cam = camera.position;
+    for (const tile of tiles) {
+      const d = cam.distanceTo(tile.center) - tile.radius;
+      const inView = !walking || d < DETAIL.walkView;
+      tile.edges.visible = inView;
+      tile.faces.visible = inView && hiddenLines;
+      tile.floors.visible = inView && hiddenLines && d < DETAIL.floors;
+    }
+    for (const tree of trees) {
+      tree.object.visible = cam.distanceTo(tree.center) - tree.radius < DETAIL.trees;
+    }
+    for (const surface of surfaces) {
+      surface.object.visible = !walking || cam.distanceTo(surface.center) - surface.radius < DETAIL.walkView;
+    }
+    for (const label of labels) {
+      label.visible = cam.distanceTo(label.position) < DETAIL.labels;
+    }
   }
 
   // --- Changement de mode --------------------------------------------------
@@ -231,6 +317,7 @@ export function createScene3D(container, handlers = {}) {
       }
       // De près, les murs passeraient sous le plan de coupe à 1 m : on le rapproche.
       camera.near = 0.1;
+      applyFog(WALK_FOG);
       walk.setActive(true);
     } else {
       walk.setActive(false);
@@ -239,11 +326,13 @@ export function createScene3D(container, handlers = {}) {
       controls.target.copy(target);
       camera.position.copy(target).addScaledVector(forward, -160).setY(120);
       camera.near = 1;
+      applyFog(cityFog);
       controls.enabled = true;
       controls.update();
     }
     camera.updateProjectionMatrix();
     mode = newMode;
+    invalidate();
   }
 
   // --- Vols de caméra animés -------------------------------------------------
@@ -312,6 +401,7 @@ export function createScene3D(container, handlers = {}) {
     renderer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    invalidate();
   }).observe(container);
 
   // La boucle ne tourne que lorsque la vue 3D est affichée : inutile de faire
@@ -319,21 +409,44 @@ export function createScene3D(container, handlers = {}) {
   let last = 0;
   function start() {
     last = performance.now();
+    needsRender = true;
     renderer.setAnimationLoop((now) => {
       // dt : secondes écoulées depuis l'image précédente. On le plafonne pour
       // éviter un bond si l'onglet a été en pause.
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
       if (mode === 'walk') {
-        walk.update(dt);
+        if (walk.update(dt)) needsRender = true;
       } else {
-        stepAnimation(now);
-        controls.update(); // nécessaire à l'amortissement (damping)
+        if (animation) {
+          stepAnimation(now);
+          needsRender = true;
+        }
+        // Nécessaire à l'amortissement (damping). Renvoie true si la caméra a bougé.
+        if (controls.update()) needsRender = true;
       }
-      for (const fn of frameCallbacks) fn();
-      renderer.render(scene, camera);
+
+      // Rien n'a changé : on ne redessine pas. Le GPU se repose, le portable
+      // chauffe moins et garde sa pleine vitesse pour quand on bouge.
+      const rendered = needsRender;
+      if (needsRender) {
+        needsRender = false;
+        updateDetails();
+        orientLabels();
+        for (const fn of frameCallbacks) fn();
+        renderer.render(scene, camera);
+      }
+      if (quality.tick(now, rendered)) needsRender = true;
     });
   }
+  // Les noms de rues se retournent pour toujours se lire de gauche à droite.
+  const cameraRight = new Vector3();
+  function orientLabels() {
+    if (labels.length === 0) return;
+    cameraRight.setFromMatrixColumn(camera.matrixWorld, 0); // 1re colonne = axe « droite »
+    for (const label of labels) if (label.visible) orientLabel(label, cameraRight);
+  }
+
   function stop() {
     renderer.setAnimationLoop(null);
     setMode('orbit');
@@ -341,10 +454,8 @@ export function createScene3D(container, handlers = {}) {
 
   return {
     scene, camera, domElement: renderer.domElement,
-    setCity, setHiddenLines, focusOn, flyTo, onFrame, start, stop,
+    setCity, setHiddenLines, focusOn, flyTo, onFrame, start, stop, invalidate,
     setMode,
     getMode: () => mode,
-    lockPointer: () => walk.lock(),
-    isPointerLocked: () => walk.isLocked,
   };
 }

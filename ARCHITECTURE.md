@@ -11,7 +11,9 @@ en commençant par Paris.
 | Langage | **JavaScript (modules ES)**, sans framework | L'appli tient surtout dans deux canvas (carte et 3D). Un framework UI ajouterait des concepts sans grand bénéfice. |
 | Carte 2D | **MapLibre GL JS** + style **OpenFreeMap** | Libre, gratuit, sans clé d'API. |
 | 3D | **three.js** | Standard de fait pour WebGL. `EdgesGeometry` donne directement les arêtes des bâtiments. |
-| Bâtiments | **BD TOPO (IGN)** via le WFS de la Géoplateforme (OSM/Overpass possible plus tard pour d'autres villes) | La BD TOPO a des hauteurs fiables sur Paris. OSM est universel, mais ses hauteurs sont incomplètes. Pour l'instant, le sol est supposé plat (le relief est ignoré). |
+| Bâtiments et sol | **BD TOPO (IGN)** via le WFS de la Géoplateforme (OSM/Overpass possible plus tard pour d'autres villes) | La BD TOPO a des hauteurs fiables sur Paris, et aussi les rues (avec nom officiel et largeur), l'eau et la végétation. OSM est universel, mais ses hauteurs sont incomplètes. Le sol est supposé plat (le dénivelé est ignoré). |
+| Lisibilité de la 3D | Ombrage précalculé par sommet, lignes d'étage, fenêtres en shader, sol coloré, arbres, noms de rues, quais, ponts, flèches | Tout est calculé au chargement, sauf les fenêtres, calculées pixel par pixel par le GPU : des milliers de fenêtres sans aucun sommet en plus. |
+| Fluidité (puce graphique intégrée) | Rendu à la demande, tuiles de 400/800 m avec niveau de détail, brouillard proche en marche, résolution adaptative | On ne dessine que si l'image change, et seulement ce qui est proche. Si ça rame encore, on dessine moins de pixels. `?fps` dans l'adresse affiche un compteur. |
 | Stockage | **IndexedDB** | Stocke des `Blob` (images) et beaucoup de données. `localStorage` est limité à ~5 Mo et ne prend que du texte. |
 
 ## Principe central : une seule source de vérité
@@ -49,12 +51,19 @@ src/
     cityView.js         barre d'outils 3D et orchestration     (étape 2)
     quarters.js         liste des quartiers                    (étape 2)
     projection.js       lng/lat → mètres locaux (origine : Notre-Dame) (étape 2)
-    buildingsLoader.js  WFS IGN BD TOPO, paginé, par quartier  (étape 2)
-    wireframe.js        arêtes et faces « lignes cachées »     (étape 2)
-    scene3d.js          scène, caméra, MapControls, rendu      (étape 2)
+    wfs.js              accès générique au WFS IGN (pagination, rectangle)
+    buildingsLoader.js  bâtiments d'un quartier (hauteur, étages, monuments) (étape 2)
+    contextLoader.js    rues, eau, végétation, ponts, clochers autour du quartier
+    wireframe.js        arêtes, lignes d'étage, faces ombrées (+ coordonnées de façade) (étape 2)
+    facadeMaterial.js   fenêtres, vitrines et baies d'église peintes par le GPU (shader)
+    structures.js       murs des quais, ponts (tablier, parapets), flèches, cheminées
+    ground.js           sol : chaussées, Seine, verdure, arbres, noms de rues
+    walkMask.js         grille « eau / route » : on ne marche pas sur la Seine, sauf sur les ponts
+    scene3d.js          scène, caméra, MapControls, rendu à la demande, niveau de détail (étape 2)
+    quality.js          résolution adaptative, compteur ?fps
     panels.js           lieux en panneaux 3D, clic → sélection (étape 3)
     placeCard.js        image + titre dessinés en texture     (étape 3)
-    walkControls.js     marche à la première personne (souris capturée, ZQSD/WASD) (étape 4)
+    walkControls.js     marche à la première personne (glisser pour regarder, ZQSD/WASD) (étape 4)
     footprints.js       « ce point est-il dans un bâtiment ? » : collisions, atterrissage (étape 4)
   route/routePlayer.js  lecture du parcours, étape par étape   (étape 4)
 

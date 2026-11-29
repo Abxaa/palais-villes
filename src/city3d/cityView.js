@@ -12,6 +12,11 @@
 import { Vector3 } from 'three';
 import { loadQuarters, findQuarterAt } from './quarters.js';
 import { loadQuarterBuildings } from './buildingsLoader.js';
+import { loadContext } from './contextLoader.js';
+import { expandBBox } from './wfs.js';
+import { buildGround } from './ground.js';
+import { buildWalkMask } from './walkMask.js';
+import { buildStructures } from './structures.js';
 import { buildCityGeometry } from './wireframe.js';
 import { buildFootprints } from './footprints.js';
 import { createScene3D } from './scene3d.js';
@@ -20,6 +25,10 @@ import { ORIGIN, toLocal } from './projection.js';
 
 const fmt = (n) => n.toLocaleString('fr-FR');
 const arrLabel = (n) => (n === 1 ? '1er arrondissement' : `${n}e arrondissement`);
+
+// On charge le sol (rues, eau, végétation) un peu au-delà du quartier, pour
+// voir les rues voisines.
+const CONTEXT_MARGIN = 150; // m
 
 // Point de vue d'une étape du parcours : en retrait et en hauteur, dans
 // l'axe d'arrivée depuis l'étape précédente. On voit ainsi le lieu « droit
@@ -30,7 +39,7 @@ const PANEL_CENTER = 7;    // m, hauteur du milieu d'un panneau (voir panels.js)
 
 const HELP = {
   orbit: 'Glisser : se déplacer · Clic droit : pivoter · Molette : zoom',
-  walk: 'Z Q S D ou flèches : avancer · Souris : regarder · Maj : courir · Clic : sélectionner le panneau visé · Échap : libérer la souris',
+  walk: 'Z Q S D ou ↑ ↓ : avancer · ← → : tourner · Glisser : regarder · Maj : marcher lentement · Échap : survoler',
 };
 
 /**
@@ -43,23 +52,14 @@ export async function createCityView(root, handlers) {
   const status = root.querySelector('#status3d');
   const retryBtn = root.querySelector('#retry3d');
   const walkBtn = root.querySelector('#walk-toggle');
-  const walkHint = root.querySelector('#walk-hint');
-  const crosshair = root.querySelector('#crosshair');
   const help = root.querySelector('#help3d');
 
-  const scene3d = createScene3D(root.querySelector('#scene3d'), {
-    onWalkLockChange: updateWalkUi,
-  });
-  const panels = createPanelLayer(scene3d, {
-    onPlaceClick: handlers.onPlaceClick,
-    pickMode() {
-      if (scene3d.getMode() === 'orbit') return 'pointer';
-      return scene3d.isPointerLocked() ? 'center' : 'none';
-    },
-  });
+  const scene3d = createScene3D(root.querySelector('#scene3d'));
+  // On clique sur un panneau de la même façon en survol et en marche.
+  const panels = createPanelLayer(scene3d, { onPlaceClick: handlers.onPlaceClick });
   const quarters = await loadQuarters();
   fillSelect(select, quarters);
-  /** Bâtiments déjà téléchargés, par code de quartier (en mémoire seulement). */
+  /** Données déjà téléchargées { buildings, context }, par code de quartier (en mémoire seulement). */
   const cache = new Map();
   let controller = null;     // pour annuler un chargement en cours
   let currentCode = null;    // quartier affiché (ou en cours de chargement)
@@ -69,11 +69,11 @@ export async function createCityView(root, handlers) {
   select.addEventListener('change', () => showQuarter(Number(select.value)));
   hiddenLinesBox.addEventListener('change', () => scene3d.setHiddenLines(hiddenLinesBox.checked));
   retryBtn.addEventListener('click', () => showQuarter(currentCode));
-  walkBtn.addEventListener('click', () => setWalking(scene3d.getMode() !== 'walk'));
-  // En mode marche, un clic dans la vue capture la souris. Le navigateur
-  // n'autorise cette capture qu'en réponse à un geste de l'utilisateur.
-  scene3d.domElement.addEventListener('click', () => {
-    if (scene3d.getMode() === 'walk' && !scene3d.isPointerLocked()) scene3d.lockPointer();
+  walkBtn.addEventListener('click', () => {
+    setWalking(scene3d.getMode() !== 'walk');
+    // Le bouton garde le focus après le clic : on le rend à la page, sinon
+    // la touche Espace « rappuierait » dessus.
+    walkBtn.blur();
   });
 
   function setStatus(text, isError = false) {
@@ -91,12 +91,13 @@ export async function createCityView(root, handlers) {
 
   function updateWalkUi() {
     const walking = scene3d.getMode() === 'walk';
-    const locked = scene3d.isPointerLocked();
     walkBtn.textContent = walking ? 'Survoler' : 'Marcher';
     walkBtn.classList.toggle('is-active', walking);
-    walkHint.hidden = !walking || locked;
-    crosshair.hidden = !locked;
     help.textContent = walking ? HELP.walk : HELP.orbit;
+    // L'aide clignote brièvement pour attirer l'œil sur les nouvelles commandes.
+    help.classList.remove('is-flash');
+    void help.offsetWidth; // force le navigateur à « oublier » l'animation précédente
+    help.classList.add('is-flash');
     scene3d.domElement.style.cursor = '';
   }
 
@@ -127,19 +128,45 @@ export async function createCityView(root, handlers) {
     const { signal } = controller;
 
     try {
-      let buildings = cache.get(code);
-      if (!buildings) {
+      let data = cache.get(code);
+      if (!data) {
         setStatus(`Chargement de ${quarter.name}…`);
-        buildings = await loadQuarterBuildings(quarter, {
-          signal,
-          onProgress: (n, total) => setStatus(`Chargement de ${quarter.name}… ${fmt(n)} / ${fmt(total)}`),
-        });
-        cache.set(code, buildings);
+        // Bâtiments et sol sont demandés en même temps.
+        const contextBBox = expandBBox(quarter.bbox, CONTEXT_MARGIN);
+        const [buildings, context] = await Promise.all([
+          loadQuarterBuildings(quarter, {
+            signal,
+            onProgress: (n, total) => setStatus(`Chargement de ${quarter.name}… ${fmt(n)} / ${fmt(total)}`),
+          }),
+          loadContext(contextBBox, { signal }),
+        ]);
+        data = { buildings, context, contextBBox };
+        cache.set(code, data);
       }
       if (signal.aborted) return false;
+      const { buildings, context, contextBBox } = data;
 
       const outline = quarter.ring.map(([lng, lat]) => toLocal(lng, lat));
-      scene3d.setCity(buildCityGeometry(buildings), outline, buildFootprints(buildings));
+      const sw = toLocal(quarter.bbox.minLng, quarter.bbox.minLat);
+      const ne = toLocal(quarter.bbox.maxLng, quarter.bbox.maxLat);
+      const area = {
+        x: (sw.x + ne.x) / 2,
+        z: (sw.z + ne.z) / 2,
+        size: Math.max(Math.abs(ne.x - sw.x), Math.abs(ne.z - sw.z)),
+      };
+      // Obstacles pour la marche : les bâtiments, et l'eau hors des ponts.
+      const footprints = buildFootprints(buildings);
+      const mask = buildWalkMask(context, contextBBox);
+      const obstacles = {
+        contains: (x, z) => footprints.contains(x, z) || mask.blocked(x, z),
+        indexAt: footprints.indexAt, // ligne de vue à l'atterrissage : bâtiments seulement
+      };
+      // Quais, ponts, flèches : une tuile de plus pour la scène, et les murs des
+      // quais rangés avec le sol.
+      const structures = buildStructures(context, buildings);
+      const ground = buildGround(context, area);
+      ground.group.add(structures.quays);
+      scene3d.setCity([...buildCityGeometry(buildings), structures.tile], outline, obstacles, ground);
       setStatus(`${quarter.name} (${arrLabel(quarter.arrondissement)}) · ${fmt(buildings.length)} bâtiments`);
       return true;
     } catch (err) {
@@ -231,6 +258,7 @@ export async function createCityView(root, handlers) {
     focusPlace,
     renderPlaces: panels.render,
     isWalking: () => scene3d.getMode() === 'walk',
+    stopWalking: () => setWalking(false),
   };
 }
 

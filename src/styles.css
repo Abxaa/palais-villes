@@ -126,40 +126,25 @@ html, body {
 }
 .help3d { left: 10px; bottom: 8px; max-width: calc(100% - 360px); }
 
-/* Mode marche : invitation à cliquer, puis réticule au centre */
-.walk-hint {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-width: min(440px, calc(100% - 32px));
-  padding: 14px 18px;
-  text-align: center;
-  font-size: 0.85rem;
-  color: var(--muted);
-  background: rgb(255 255 255 / 0.92);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
-  pointer-events: none; /* le clic traverse jusqu'à la scène, qui capture la souris */
+/* Quand on change de mode, l'aide s'éclaire un instant */
+.help3d.is-flash { animation: help-flash 2.5s ease-out; }
+@keyframes help-flash {
+  0%, 40% { color: var(--text); background: rgb(255 255 255 / 0.9); }
+  100% { color: var(--muted); background: transparent; }
 }
-.walk-hint strong { font-size: 1rem; color: var(--text); }
-.crosshair {
+.help3d { padding: 2px 6px; border-radius: var(--radius); }
+.attribution3d { right: 10px; bottom: 8px; }
+/* Compteur d'images par seconde (adresse terminée par ?fps) */
+.fps-meter {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 8px;
-  height: 8px;
-  margin: -4px 0 0 -4px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 2px #fff;
+  right: 10px;
+  bottom: 30px;
+  padding: 2px 6px;
+  font: 0.75rem ui-monospace, monospace;
+  background: rgb(255 255 255 / 0.85);
+  border-radius: var(--radius);
   pointer-events: none;
 }
-.attribution3d { right: 10px; bottom: 8px; }
 @media (max-width: 700px) {
   .help3d { display: none; } /* au doigt : 1 doigt = déplacer, 2 doigts = pivoter/zoomer */
 }

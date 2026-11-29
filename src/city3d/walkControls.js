@@ -1,22 +1,32 @@
-// Déplacement à la première personne : la souris oriente le regard, le clavier
-// fait avancer.
+// Déplacement à la première personne : le clavier fait avancer, la souris
+// (glisser) oriente le regard, comme dans Street View.
 //
-// La souris : PointerLockControls (fourni par three.js) utilise l'API
-// « Pointer Lock » du navigateur. Le curseur disparaît et chaque mouvement de
-// souris fait tourner la tête, sans limite de bord d'écran, comme dans un jeu.
-// Le navigateur exige un clic de l'utilisateur pour l'activer. La touche
-// Échap le désactive toujours ; c'est une sécurité imposée par le navigateur.
+// Pourquoi pas la « capture » de la souris (Pointer Lock), comme dans un jeu ?
+// Elle impose un clic d'activation, cache le curseur, et Échap la relâche sans
+// prévenir : il fallait un message pour expliquer tout cela. En faisant
+// glisser, la marche est active tout de suite, et le curseur reste libre pour
+// cliquer sur un panneau.
+//
+// Le regard est décrit par deux angles : le lacet (yaw, tourner la tête à
+// gauche ou à droite) et le tangage (pitch, lever ou baisser les yeux). On les
+// applique à la caméra dans l'ordre « YXZ » : d'abord le lacet autour de la
+// verticale, puis le tangage. C'est l'ordre qui évite que l'horizon penche.
 //
 // Le clavier : on retient les touches enfoncées dans un Set. À chaque image,
 // on avance d'une distance égale à vitesse × durée écoulée. Le déplacement
 // reste ainsi identique sur un écran à 60 ou à 144 images par seconde.
 
-import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+import { Euler } from 'three';
 
 export const EYE_HEIGHT = 1.7; // m
-const WALK_SPEED = 6;          // m/s : on parcourt une ville, pas un couloir
-const RUN_SPEED = 25;          // m/s avec Maj
+const RUN_SPEED = 25;          // m/s : on court par défaut, on parcourt une ville
+const WALK_SPEED = 6;          // m/s avec Maj, pour s'approcher finement d'un panneau
 const BODY_RADIUS = 0.4;       // m : on s'arrête à cette distance des murs
+// Sensibilité du regard. 0,0018 rad/px : traverser la vue de gauche à droite
+// (~1000 px) fait tourner d'environ 100°, assez pour rester précis.
+const LOOK_SPEED = 0.0018;     // radians par pixel glissé
+const TURN_SPEED = 1.2;        // radians par seconde, pour tourner au clavier
+const MAX_PITCH = (80 * Math.PI) / 180;
 
 // On teste `event.code`, qui désigne la position physique de la touche, et non
 // `event.key`, qui désigne la lettre produite. « KeyW » est donc la touche en
@@ -24,32 +34,29 @@ const BODY_RADIUS = 0.4;       // m : on s'arrête à cette distance des murs
 // fonctionnent ainsi tous les deux, sans rien configurer.
 const FORWARD = ['KeyW', 'ArrowUp'];
 const BACKWARD = ['KeyS', 'ArrowDown'];
-const LEFT = ['KeyA', 'ArrowLeft'];
-const RIGHT = ['KeyD', 'ArrowRight'];
-const MOVE_KEYS = new Set([...FORWARD, ...BACKWARD, ...LEFT, ...RIGHT]);
+const LEFT = ['KeyA'];            // Q en AZERTY : pas de côté
+const RIGHT = ['KeyD'];
+const TURN_LEFT = ['ArrowLeft'];  // les flèches gauche/droite font tourner
+const TURN_RIGHT = ['ArrowRight'];
+const MOVE_KEYS = new Set([...FORWARD, ...BACKWARD, ...LEFT, ...RIGHT, ...TURN_LEFT, ...TURN_RIGHT]);
 
 /**
  * @param {import('three').PerspectiveCamera} camera
  * @param {HTMLElement} domElement
- * @param {{
- *   onLockChange: (locked: boolean) => void,
- *   isBlocked: (x: number, z: number) => boolean,  // ce point est-il dans un bâtiment ?
- * }} handlers
+ * @param {{ isBlocked: (x: number, z: number) => boolean }} handlers  ce point est-il dans un bâtiment ?
  */
 export function createWalkControls(camera, domElement, handlers) {
   let active = false;
   const keys = new Set(); // codes des touches actuellement enfoncées
   const pressed = (codes) => codes.some((c) => keys.has(c));
-
-  const controls = new PointerLockControls(camera, domElement);
-  controls.addEventListener('lock', () => handlers.onLockChange(true));
-  controls.addEventListener('unlock', () => {
-    keys.clear();
-    handlers.onLockChange(false);
-  });
+  const euler = new Euler(0, 0, 0, 'YXZ');
+  let looked = false; // le regard a-t-il changé depuis la dernière image ?
 
   window.addEventListener('keydown', (e) => {
-    if (!active || !controls.isLocked) return;
+    if (!active) return;
+    // On ne vole pas les touches d'un champ de saisie (titre, notes…)
+    if (e.target.closest?.('input, textarea, select')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // raccourcis du navigateur
     keys.add(e.code);
     // Empêche les flèches de faire défiler la page
     if (MOVE_KEYS.has(e.code)) e.preventDefault();
@@ -58,39 +65,80 @@ export function createWalkControls(camera, domElement, handlers) {
   // Si la fenêtre perd le focus, on ne reçoit jamais le « keyup » : on oublie tout.
   window.addEventListener('blur', () => keys.clear());
 
-  /** @param {number} dt  secondes écoulées depuis l'image précédente */
+  // --- Regarder en glissant --------------------------------------------------
+  let drag = null;
+  domElement.addEventListener('pointerdown', (e) => {
+    if (!active || e.button !== 0) return;
+    drag = { x: e.clientX, y: e.clientY };
+    // La « capture du pointeur » (rien à voir avec Pointer Lock) garantit de
+    // recevoir le relâchement même si la souris sort de la vue.
+    domElement.setPointerCapture(e.pointerId);
+    domElement.style.cursor = 'grabbing';
+  });
+  domElement.addEventListener('pointermove', (e) => {
+    if (!active || !drag) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    drag = { x: e.clientX, y: e.clientY };
+    // On « attrape » la vue : glisser vers la droite fait tourner la tête vers
+    // la gauche, comme lorsqu'on fait défiler une photo panoramique.
+    look(dx * LOOK_SPEED, dy * LOOK_SPEED);
+  });
+  const endDrag = () => {
+    drag = null;
+    domElement.style.cursor = '';
+  };
+  domElement.addEventListener('pointerup', endDrag);
+  domElement.addEventListener('pointercancel', endDrag);
+
+  function look(dYaw, dPitch) {
+    euler.setFromQuaternion(camera.quaternion);
+    euler.y += dYaw;
+    euler.x = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, euler.x + dPitch));
+    euler.z = 0;
+    camera.quaternion.setFromEuler(euler);
+    looked = true;
+  }
+
+  /**
+   * @param {number} dt  secondes écoulées depuis l'image précédente
+   * @returns {boolean}  true si la caméra a bougé (il faut redessiner)
+   */
   function update(dt) {
-    if (!active) return;
+    if (!active) return false;
+    const turn = (pressed(TURN_LEFT) ? 1 : 0) - (pressed(TURN_RIGHT) ? 1 : 0);
+    if (turn) look(turn * TURN_SPEED * dt, 0);
+
     let forward = (pressed(FORWARD) ? 1 : 0) - (pressed(BACKWARD) ? 1 : 0);
     let right = (pressed(RIGHT) ? 1 : 0) - (pressed(LEFT) ? 1 : 0);
     // En diagonale, sans normalisation, on irait √2 fois plus vite.
     const length = Math.hypot(forward, right);
-    if (length > 0) {
-      forward /= length;
-      right /= length;
-    }
-    if (forward === 0 && right === 0) return;
-    const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? RUN_SPEED : WALK_SPEED;
+    const changed = looked;
+    looked = false;
+    if (length === 0) return changed;
+    forward /= length;
+    right /= length;
+    const step = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? WALK_SPEED : RUN_SPEED) * dt;
 
-    // On calcule le pas, puis on le vérifie (détection de collision).
+    // On avance dans la direction du regard, mais à plat : regarder vers le
+    // ciel ne fait pas décoller. Avec le seul lacet (yaw), « devant » vaut
+    // (-sin yaw, -cos yaw) et « à droite » (cos yaw, -sin yaw).
+    euler.setFromQuaternion(camera.quaternion);
+    const yaw = euler.y;
     const oldX = camera.position.x;
     const oldZ = camera.position.z;
-    // moveForward avance dans la direction du regard, mais à plat : regarder
-    // vers le ciel ne fait pas décoller.
-    controls.moveForward(forward * speed * dt);
-    controls.moveRight(right * speed * dt);
-    const newX = camera.position.x;
-    const newZ = camera.position.z;
-    camera.position.y = EYE_HEIGHT;
+    const newX = oldX + (-Math.sin(yaw) * forward + Math.cos(yaw) * right) * step;
+    const newZ = oldZ + (-Math.cos(yaw) * forward - Math.sin(yaw) * right) * step;
 
+    // On calcule le pas, puis on le vérifie (détection de collision).
     // Si l'on est déjà dans un bâtiment (nouveau quartier chargé sous nos
     // pieds), on laisse passer pour pouvoir en sortir.
-    if (bodyBlocked(oldX, oldZ) || !bodyBlocked(newX, newZ)) return;
+    if (bodyBlocked(oldX, oldZ) || !bodyBlocked(newX, newZ)) camera.position.set(newX, EYE_HEIGHT, newZ);
     // Sinon, on « glisse » le long du mur. On garde seulement la composante du
     // pas qui ne nous fait pas entrer dans le bâtiment, et on s'arrête si les deux bloquent.
-    if (!bodyBlocked(newX, oldZ)) camera.position.set(newX, EYE_HEIGHT, oldZ);
+    else if (!bodyBlocked(newX, oldZ)) camera.position.set(newX, EYE_HEIGHT, oldZ);
     else if (!bodyBlocked(oldX, newZ)) camera.position.set(oldX, EYE_HEIGHT, newZ);
-    else camera.position.set(oldX, EYE_HEIGHT, oldZ);
+    return true;
   }
 
   /** Le corps (un petit carré autour du point) touche-t-il un bâtiment ? */
@@ -105,23 +153,10 @@ export function createWalkControls(camera, domElement, handlers) {
 
   return {
     update,
-    get isLocked() {
-      return controls.isLocked;
-    },
     setActive(on) {
       active = on;
-      if (!on) controls.unlock();
-    },
-    lock() {
-      // On appelle l'API du navigateur directement (PointerLockControls écoute
-      // ses événements), pour pouvoir intercepter un refus. Chrome refuse par
-      // exemple une nouvelle capture moins d'une seconde après Échap. Il
-      // suffit alors de recliquer.
-      try {
-        domElement.requestPointerLock()?.catch?.((err) => console.warn('Capture de la souris refusée :', err.message));
-      } catch (err) {
-        console.warn('Capture de la souris refusée :', err.message);
-      }
+      keys.clear();
+      endDrag();
     },
   };
 }

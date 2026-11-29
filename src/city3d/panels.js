@@ -39,10 +39,9 @@ const poleGeometry = new BufferGeometry().setFromPoints([new Vector3(0, 0, 0), n
 const poleMaterial = new LineBasicMaterial({ color: COLORS.pole, fog: false });
 
 /**
- * @param {{ scene, camera, domElement: HTMLElement, onFrame: (fn) => void }} scene3d
+ * @param {{ scene, camera, domElement: HTMLElement, onFrame: (fn) => void, invalidate: () => void }} scene3d
  * @param {{
  *   onPlaceClick: (id: string | null) => void,   // null = clic dans le vide
- *   pickMode: () => 'pointer' | 'center' | 'none', // où viser : sous la souris, au centre (marche), nulle part
  * }} handlers
  */
 export function createPanelLayer(scene3d, handlers) {
@@ -113,6 +112,7 @@ export function createPanelLayer(scene3d, handlers) {
     material.map = texture;
     material.needsUpdate = true; // passer de « pas de texture » à « une texture » recompile le shader
     setPanelSize(entry, canvas.width / canvas.height);
+    scene3d.invalidate(); // la vue 3D ne redessine que sur demande
   }
 
   /**
@@ -171,6 +171,7 @@ export function createPanelLayer(scene3d, handlers) {
         entries.delete(id);
       }
     }
+    scene3d.invalidate();
   }
 
   // À chaque image : orienter les panneaux vers la caméra et ajuster leur taille.
@@ -201,19 +202,12 @@ export function createPanelLayer(scene3d, handlers) {
   const pointer = new Vector2();
 
   function placeAt(event) {
-    const mode = handlers.pickMode();
-    if (mode === 'none') return null;
-    if (mode === 'center') {
-      // En marche, la souris est capturée : on vise le centre de l'écran (le réticule).
-      pointer.set(0, 0);
-    } else {
-      const rect = domElement.getBoundingClientRect();
-      // Coordonnées « normalisées » de -1 à +1, attendues par setFromCamera
-      pointer.set(
-        ((event.clientX - rect.left) / rect.width) * 2 - 1,
-        -((event.clientY - rect.top) / rect.height) * 2 + 1,
-      );
-    }
+    const rect = domElement.getBoundingClientRect();
+    // Coordonnées « normalisées » de -1 à +1, attendues par setFromCamera
+    pointer.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
     raycaster.setFromCamera(pointer, camera);
     const targets = [...entries.values()].flatMap((e) => [e.card, e.frame]);
     return raycaster.intersectObjects(targets, false)[0]?.object.userData.placeId ?? null;
@@ -227,15 +221,12 @@ export function createPanelLayer(scene3d, handlers) {
   });
   domElement.addEventListener('pointerup', (e) => {
     if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
-    // En marche sans souris capturée, ce clic sert à capturer la souris : on
-    // ne touche pas à la sélection.
-    if (handlers.pickMode() === 'none') return;
     // id vaut null pour un clic dans le vide : on désélectionne, comme sur la carte 2D.
     handlers.onPlaceClick(placeAt(e));
   });
   // Curseur « main » au survol d'un panneau (seulement si aucun bouton n'est enfoncé)
   domElement.addEventListener('pointermove', (e) => {
-    if (e.buttons !== 0 || handlers.pickMode() !== 'pointer') return;
+    if (e.buttons !== 0) return;
     domElement.style.cursor = placeAt(e) ? 'pointer' : '';
   });
 
