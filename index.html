@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Palais des villes</title>
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar">
+        <header class="sidebar-header">
+          <h1>Palais des villes</h1>
+          <p class="subtitle">Paris</p>
+        </header>
+
+        <button id="add-place-btn" class="btn btn-primary" type="button">+ Ajouter un lieu</button>
+        <p id="add-hint" class="hint" hidden>Cliquez sur la carte pour poser le lieu. Échap pour annuler.</p>
+
+        <!-- Parcours : rejoue les lieux dans l'ordre de la liste -->
+        <section class="route" aria-label="Parcours">
+          <button id="route-play" class="btn" type="button">▶ Rejouer le parcours</button>
+          <div id="route-player" class="route-player" hidden>
+            <button id="route-prev" class="btn" type="button" aria-label="Étape précédente">◀</button>
+            <span id="route-step" class="route-step"></span>
+            <button id="route-next" class="btn" type="button" aria-label="Étape suivante">▶</button>
+            <button id="route-stop" class="btn" type="button" aria-label="Arrêter le parcours">✕</button>
+          </div>
+          <p id="route-keys" class="hint" hidden>Flèches ← → ou Espace pour avancer, Échap pour arrêter.</p>
+        </section>
+
+        <!-- Éditeur du lieu sélectionné : caché tant que rien n'est sélectionné -->
+        <section id="place-editor" class="editor" hidden>
+          <label class="field">
+            <span>Titre</span>
+            <input id="editor-title" type="text" placeholder="ex. Fontaine Saint-Michel" />
+          </label>
+
+          <label class="field">
+            <span>Notes</span>
+            <textarea id="editor-notes" rows="5" placeholder="Ce que ce lieu doit vous rappeler…"></textarea>
+          </label>
+
+          <div class="field">
+            <span>Image</span>
+            <img id="editor-image" class="editor-image" alt="" hidden />
+            <div class="row">
+              <!-- Le vrai <input type="file"> est caché ; le <label> sert de bouton cliquable -->
+              <label class="btn">
+                Choisir une image…
+                <input id="editor-file" type="file" accept="image/*" hidden />
+              </label>
+              <button id="editor-remove-image" class="btn" type="button" hidden>Retirer</button>
+            </div>
+          </div>
+
+          <p id="editor-coords" class="coords"></p>
+          <p class="hint">Astuce : faites glisser le marqueur pour déplacer le lieu.</p>
+
+          <div class="row row-end">
+            <button id="editor-delete" class="btn btn-danger" type="button">Supprimer</button>
+            <button id="editor-close" class="btn" type="button">Fermer</button>
+          </div>
+        </section>
+
+        <h2 class="list-title">Lieux, dans l'ordre du parcours</h2>
+        <ul id="place-list" class="place-list"></ul>
+
+        <section class="storage" aria-label="Sauvegarde">
+          <h2 class="list-title">Sauvegarde</h2>
+          <p id="save-status" class="save-status" role="status">Chargement…</p>
+          <div class="row">
+            <button id="export-btn" class="btn btn-small" type="button">Exporter (JSON)</button>
+            <label class="btn btn-small">
+              Importer…
+              <input id="import-file" type="file" accept=".json,application/json" hidden />
+            </label>
+          </div>
+          <p class="hint">Vos lieux restent dans ce navigateur. Exportez-les régulièrement pour les garder en lieu sûr ou les ouvrir ailleurs.</p>
+        </section>
+      </aside>
+
+      <main id="main">
+        <!-- Les deux vues sont superposées ; on masque celle qui n'est pas active. -->
+        <div id="map" class="view"></div>
+
+        <section id="view3d" class="view is-hidden" aria-label="Vue 3D">
+          <div id="scene3d"></div>
+          <div class="toolbar3d">
+            <select id="quarter-select" aria-label="Quartier"></select>
+            <label class="check">
+              <input id="hidden-lines" type="checkbox" checked />
+              Masquer les arêtes cachées
+            </label>
+            <button id="walk-toggle" class="btn btn-small" type="button">Marcher</button>
+            <span id="status3d" class="status3d" role="status"></span>
+            <button id="retry3d" class="btn btn-small" type="button" hidden>Réessayer</button>
+          </div>
+          <div id="walk-hint" class="walk-hint" hidden>
+            <strong>Cliquez dans la vue pour marcher</strong>
+            <span>Z Q S D ou flèches : avancer · Souris : regarder · Maj : courir · Échap : libérer la souris</span>
+          </div>
+          <div id="crosshair" class="crosshair" hidden></div>
+          <p id="help3d" class="help3d">Glisser : se déplacer · Clic droit : pivoter · Molette : zoom</p>
+          <p class="attribution3d">Bâtiments © IGN – BD TOPO® · Quartiers © Ville de Paris (ODbL)</p>
+        </section>
+
+        <div class="view-tabs" role="tablist" aria-label="Vue">
+          <button type="button" role="tab" data-view="map" aria-selected="true">Carte 2D</button>
+          <button type="button" role="tab" data-view="3d" aria-selected="false">Vue 3D</button>
+        </div>
+      </main>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

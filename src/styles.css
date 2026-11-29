@@ -1,0 +1,308 @@
+:root {
+  --bg: #ffffff;
+  --panel: #f7f6f3;
+  --text: #1f2328;
+  --muted: #6b7280;
+  --border: #dedbd4;
+  --accent: #b4532a;       /* terre cuite, comme les toits parisiens */
+  --accent-soft: #f6e4da;
+  --danger: #b42318;
+  --radius: 8px;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--text);
+}
+
+* { box-sizing: border-box; }
+
+/* L'attribut HTML `hidden` ne fait qu'appliquer display: none, avec une
+   priorité très faible. N'importe quelle règle display (.btn, .editor…)
+   l'annule. On le rend donc prioritaire une fois pour toutes. */
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+}
+
+/* Mise en page : panneau à gauche, carte qui prend le reste */
+#app {
+  display: flex;
+  height: 100%;
+}
+
+#sidebar {
+  width: 320px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  overflow-y: auto;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+
+#main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Les deux vues occupent toute la zone principale, l'une sur l'autre */
+/* « #main > .view » plutôt que « .view » : le CSS de MapLibre, chargé après le
+   nôtre, impose position: relative à la carte. Une règle aussi précise
+   (1 classe) passerait après lui, et la carte n'aurait plus de hauteur.
+   Avec un id dans le sélecteur, la nôtre est plus « spécifique » et l'emporte. */
+#main > .view { position: absolute; inset: 0; }
+/* `visibility` s'hérite, mais un enfant peut le redéfinir, et les contrôles de
+   MapLibre le font. On force donc aussi tous les descendants. */
+.is-hidden, .is-hidden * { visibility: hidden !important; }
+
+/* Onglets Carte 2D / Vue 3D, posés au-dessus des vues */
+.view-tabs {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  padding: 3px;
+  gap: 2px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.15);
+}
+.view-tabs button {
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--muted);
+  background: none;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.view-tabs button[aria-selected='true'] { background: var(--accent); color: #fff; font-weight: 600; }
+
+/* Vue 3D */
+#scene3d { position: absolute; inset: 0; }
+#scene3d canvas { display: block; }
+
+.toolbar3d {
+  position: absolute;
+  top: 56px;
+  left: 10px;
+  max-width: calc(100% - 20px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 6px 10px 6px 6px;
+  background: rgb(255 255 255 / 0.92); /* lisible par-dessus les bâtiments */
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.15);
+}
+.toolbar3d select {
+  font: inherit;
+  font-size: 0.9rem;
+  padding: 6px 8px;
+  max-width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; }
+.status3d { font-size: 0.85rem; color: var(--muted); }
+.status3d.is-error { color: var(--danger); }
+
+.help3d, .attribution3d {
+  position: absolute;
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+  pointer-events: none;
+}
+.help3d { left: 10px; bottom: 8px; max-width: calc(100% - 360px); }
+
+/* Mode marche : invitation à cliquer, puis réticule au centre */
+.walk-hint {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: min(440px, calc(100% - 32px));
+  padding: 14px 18px;
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--muted);
+  background: rgb(255 255 255 / 0.92);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+  pointer-events: none; /* le clic traverse jusqu'à la scène, qui capture la souris */
+}
+.walk-hint strong { font-size: 1rem; color: var(--text); }
+.crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px #fff;
+  pointer-events: none;
+}
+.attribution3d { right: 10px; bottom: 8px; }
+@media (max-width: 700px) {
+  .help3d { display: none; } /* au doigt : 1 doigt = déplacer, 2 doigts = pivoter/zoomer */
+}
+
+/* Sur petit écran : la carte en haut, le panneau en dessous */
+@media (max-width: 700px) {
+  #app { flex-direction: column-reverse; }
+  #sidebar { width: 100%; height: 45%; border-right: none; border-top: 1px solid var(--border); }
+}
+
+.sidebar-header h1 { margin: 0; font-size: 1.25rem; }
+.subtitle { margin: 2px 0 0; color: var(--muted); }
+.hint { margin: 0; font-size: 0.85rem; color: var(--muted); }
+.list-title { margin: 8px 0 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+
+/* Boutons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.btn:hover { border-color: var(--muted); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.btn-primary:hover { filter: brightness(1.08); border-color: var(--accent); }
+.btn-primary.is-active { background: var(--bg); color: var(--accent); }
+.btn-danger { color: var(--danger); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn:disabled:hover { border-color: var(--border); }
+.btn-small { padding: 5px 10px; font-size: 0.85rem; }
+.btn.is-active:not(.btn-primary) { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+
+/* Parcours */
+.route { display: flex; flex-direction: column; gap: 6px; }
+.route-player { display: flex; align-items: center; gap: 6px; }
+.route-player .btn { padding: 6px 10px; }
+.route-step { flex: 1; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+.row-end { justify-content: flex-end; }
+
+/* Sauvegarde */
+.storage { display: flex; flex-direction: column; gap: 8px; margin-top: auto; padding-top: 8px; }
+.save-status { margin: 0; font-size: 0.85rem; color: var(--muted); }
+.save-status.is-error { color: var(--danger); }
+
+/* Éditeur */
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.field { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+.field input, .field textarea {
+  font: inherit;
+  font-size: 0.95rem;
+  color: var(--text);
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  resize: vertical;
+}
+.field input:focus, .field textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+.editor-image {
+  width: 100%;
+  max-height: 200px;
+  object-fit: cover;
+  border-radius: var(--radius);
+}
+.coords { margin: 0; font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* Liste des lieux */
+.place-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.place-list__empty { color: var(--muted); font-size: 0.9rem; }
+.place-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.place-item:hover { background: var(--bg); }
+.place-item.is-selected { background: var(--accent-soft); }
+.place-item__thumb {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--accent) center / cover no-repeat;
+  color: #fff;
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+.place-item__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.place-item__order { display: flex; flex-direction: column; flex-shrink: 0; }
+.move-btn {
+  padding: 0 6px;
+  font-size: 0.65rem;
+  line-height: 1.5;
+  color: var(--muted);
+  background: none;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.move-btn:hover:not(:disabled) { color: var(--accent); background: var(--bg); }
+.move-btn:disabled { visibility: hidden; } /* garde la place, pour que les lignes restent alignées */
+
+/* Marqueurs sur la carte.
+   Rappel : pas de `transform` sur .place-marker (MapLibre s'en sert pour le placer). */
+.place-marker { cursor: pointer; }
+.place-marker__inner {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  background: var(--accent) center / cover no-repeat;
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.9rem;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.35);
+  transition: transform 120ms ease;
+}
+.place-marker:hover .place-marker__inner { transform: scale(1.1); }
+.place-marker.is-selected .place-marker__inner {
+  transform: scale(1.25);
+  border-color: var(--accent);
+}
