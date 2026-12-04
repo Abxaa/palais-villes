@@ -6,7 +6,11 @@
 // méthode la plus simple consiste à dessiner le texte avec l'API Canvas 2D
 // (fillText), puis à envoyer le résultat au GPU comme une image.
 
-const W = 512;              // largeur de la carte en pixels
+const W = 512;              // largeur de la carte, en unités de dessin
+// Le canvas réel est SCALE fois plus grand (1024 px de large) : tout est
+// dessiné avec ctx.scale(SCALE), donc les mesures ci-dessous ne changent pas,
+// mais la texture est deux fois plus fine. De près, le texte reste net.
+const SCALE = 2;
 const BAR = 88;             // hauteur de la bande de titre
 const NO_IMAGE_H = 200;     // hauteur de la zone colorée (avec le mot en grand) quand il n'y a pas d'image
 const MIN_IMAGE_H = 160;    // une image très large est recadrée…
@@ -45,14 +49,15 @@ export async function drawPlaceCard(place, number, { revealed = false } = {}) {
     : NO_IMAGE_H;
 
   const canvas = document.createElement('canvas');
-  canvas.width = W;
+  canvas.width = W * SCALE;
   // Traduction : les premières lignes non vides des notes, sous la bande de titre
   const jaLines = revealed
     ? place.notes.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, JA_MAX_LINES)
     : [];
   const jaH = jaLines.length > 0 ? jaLines.length * JA_LINE + 2 * JA_PADDING : 0;
-  canvas.height = imageH + BAR + jaH;
+  canvas.height = (imageH + BAR + jaH) * SCALE;
   const ctx = canvas.getContext('2d');
+  ctx.scale(SCALE, SCALE);
 
   if (bitmap) {
     drawCover(ctx, bitmap, W, imageH);

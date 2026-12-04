@@ -357,6 +357,8 @@ export function createScene3D(container) {
 
   return {
     scene, camera, domElement: renderer.domElement,
+    // Netteté maximale des textures vues de biais (au plus 8 : au-delà, rien ne se voit)
+    maxAnisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
     setCity, setHighlights, setLayer, setHiddenLines, focusOn, flyTo, frameBoard, pickGround, onFrame, start, stop, invalidate,
   };
 }

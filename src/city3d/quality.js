@@ -12,6 +12,10 @@
 // navigateur agrandit ensuite l'image à la taille de la fenêtre : elle est un
 // peu plus floue, mais fluide.
 //
+// À l'arrêt, on redessine une image à pleine résolution : la vue se déplace
+// en légèrement flou si besoin, mais dès qu'elle s'immobilise, tout (et
+// surtout le texte des panneaux) redevient net. Une seule image coûte peu.
+//
 // Pour afficher le compteur d'images par seconde, ouvrir l'appli avec ?fps à
 // la fin de l'adresse : http://localhost:5173/?fps
 
@@ -19,6 +23,7 @@ const SLOW_FRAME = 21;  // ms : au-delà, l'image est trop lente
 const FAST_FRAME = 18;  // ms : en deçà, on a de la marge
 const WINDOW = 30;      // images par mesure (une demi-seconde à 60 images/s)
 const MIN_RATIO = 0.6;
+const REST_DELAY = 250; // ms sans nouvelle image : la vue est arrêtée
 
 /**
  * @param {import('three').WebGLRenderer} renderer
@@ -34,6 +39,10 @@ export function createQuality(renderer, container) {
   let samples = [];
   let goodWindows = 0;
   let goodNeeded = 4; // mesures bonnes d'affilée exigées avant de remonter
+  let lastRender = 0;
+  // Image nette à l'arrêt : null (pas en cours), 'pending' (demandée),
+  // 'sharp' (affichée à pleine résolution)
+  let rest = null;
 
   const meter = new URLSearchParams(location.search).has('fps') ? createMeter(container) : null;
 
@@ -54,7 +63,25 @@ export function createQuality(renderer, container) {
       // on ne dessine rien (rendu à la demande) : l'intervalle ne voudrait rien dire.
       if (!rendered) {
         previous = null;
+        // Vue arrêtée et résolution réduite : une image nette, à pleine résolution.
+        if (rest === null && ratio < maxRatio && now - lastRender > REST_DELAY) {
+          renderer.setPixelRatio(maxRatio);
+          rest = 'pending';
+          return true; // la boucle redessine
+        }
         return false;
+      }
+      lastRender = now;
+      if (rest === 'pending') {
+        rest = 'sharp'; // c'était l'image nette : on ne la mesure pas
+        return false;
+      }
+      if (rest === 'sharp') {
+        // La vue bouge de nouveau : retour à la résolution adaptée à la fluidité.
+        rest = null;
+        renderer.setPixelRatio(ratio);
+        previous = null;
+        return true;
       }
       if (previous === null) {
         previous = now;

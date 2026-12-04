@@ -29,8 +29,8 @@ const FRAME = 0.25;      // m, épaisseur du cadre
 // garde donc à peu près la même taille à l'écran. Il s'élève aussi au-dessus
 // des toits. MAX_SCALE évite des panneaux démesurés : sur le plateau, ils
 // restent des « pions », à l'échelle du quartier.
-const REFERENCE_DISTANCE = 90;
-const MAX_SCALE = 9;
+const REFERENCE_DISTANCE = 50;
+const MAX_SCALE = 14;
 
 const COLORS = { frame: 0x2b2f36, selected: 0xb4532a, pole: 0xb4532a };
 
@@ -109,6 +109,8 @@ export function createPanelLayer(scene3d, handlers) {
     // Les couleurs d'une image sont encodées en sRGB. Il faut le dire à
     // three.js, sinon elles apparaissent délavées.
     texture.colorSpace = SRGBColorSpace;
+    // Filtrage anisotrope : le texte reste net même vu un peu de biais.
+    texture.anisotropy = scene3d.maxAnisotropy;
 
     const material = entry.card.material;
     material.map?.dispose(); // libère l'ancienne texture côté GPU
