@@ -184,6 +184,29 @@ export function createScene3D(container) {
     city = null;
   }
 
+  // Calques posés par-dessus le plateau, chacun sous un nom : les bâtiments
+  // des lieux (« highlights », placeBuildings.js), les repères de
+  // l'entraînement (« training »)… Ils changent avec les lieux, pas avec le
+  // quartier : on les garde à part. Remplacer un calque libère l'ancien.
+  const layers = new Map();
+  function setLayer(name, group) {
+    const old = layers.get(name);
+    if (old) {
+      scene.remove(old);
+      old.traverse((obj) => {
+        obj.geometry?.dispose();
+        obj.material?.dispose();
+      });
+      layers.delete(name);
+    }
+    if (group) {
+      layers.set(name, group);
+      scene.add(group);
+    }
+    invalidate();
+  }
+  const setHighlights = (group) => setLayer('highlights', group);
+
   function setHiddenLines(on) {
     hiddenLines = on;
     // Sans faces, les lignes d'étage de tous les bâtiments se superposeraient
@@ -334,6 +357,6 @@ export function createScene3D(container) {
 
   return {
     scene, camera, domElement: renderer.domElement,
-    setCity, setHiddenLines, focusOn, flyTo, frameBoard, pickGround, onFrame, start, stop, invalidate,
+    setCity, setHighlights, setLayer, setHiddenLines, focusOn, flyTo, frameBoard, pickGround, onFrame, start, stop, invalidate,
   };
 }

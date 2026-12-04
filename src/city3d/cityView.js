@@ -20,6 +20,11 @@ import { buildStructures } from './structures.js';
 import { buildCityGeometry } from './wireframe.js';
 import { createScene3D } from './scene3d.js';
 import { createPanelLayer } from './panels.js';
+import { buildPlaceHighlights } from './placeBuildings.js';
+import { createTraining } from './training.js';
+import {
+  BufferGeometry, DoubleSide, Group, Line, LineBasicMaterial, Mesh, MeshBasicMaterial, RingGeometry,
+} from 'three';
 import { ORIGIN, toLocal, toLngLat } from './projection.js';
 import { pointInRing } from '../utils/geo.js';
 
@@ -41,6 +46,7 @@ const HELP = {
  * @param {{
  *   onPlaceClick: (id: string | null) => void,
  *   onBoardAdd: (lngLat: { lng: number, lat: number }) => void,
+ *   onTrainingChange: (active: boolean) => void,
  * }} handlers
  */
 export async function createCityView(root, handlers) {
@@ -56,6 +62,11 @@ export async function createCityView(root, handlers) {
 
   const panels = createPanelLayer(scene3d, {
     onPlaceClick(id, event) {
+      if (training.isActive()) {
+        // Entraînement : un clic sur le plateau est votre réponse.
+        if (training.isGuessing()) answer(event);
+        return;
+      }
       if (!addMode) {
         handlers.onPlaceClick(id);
         return;
@@ -67,6 +78,119 @@ export async function createCityView(root, handlers) {
       if (pointInRing([lng, lat], currentQuarter.ring)) handlers.onBoardAdd({ lng, lat });
     },
   });
+
+  // --- Bâtiments des lieux ------------------------------------------------------------
+  //
+  // On les recalcule quand un lieu est ajouté, déplacé ou supprimé, ou quand
+  // on change de quartier. Pas à chaque frappe dans un titre : la « clé »
+  // ne contient que les positions.
+  let shownBuildings = null; // bâtiments du quartier affiché
+  let places = [];
+  let highlightKey = null;
+  /** Le lieu est-il visible sur le plateau ? (pendant l'entraînement : seulement s'il est dévoilé) */
+  function isShown(place) {
+    if (!currentQuarter || !pointInRing([place.lng, place.lat], currentQuarter.ring)) return false;
+    return !training.isActive() || training.revealedIds().has(place.id);
+  }
+
+  function refreshHighlights() {
+    if (!shownBuildings || !currentQuarter) return;
+    const onBoard = places.filter(isShown);
+    const key = `${currentQuarter.code}|${onBoard.map((p) => `${p.id}:${p.lng}:${p.lat}`).join(',')}`;
+    if (key === highlightKey) return;
+    highlightKey = key;
+    scene3d.setHighlights(buildPlaceHighlights(onBoard, shownBuildings));
+  }
+
+  function renderPlaces(state) {
+    panels.render(state);
+    places = state.places;
+    refreshHighlights();
+  }
+
+  // --- Entraînement --------------------------------------------------------------
+
+  const trainBtn = root.querySelector('#train-btn');
+  const training = createTraining(root.querySelector('#training'), {
+    onReveal(item) {
+      // Le vrai lieu réapparaît, sélectionné : son panneau montre la traduction.
+      updateBoard();
+      handlers.onPlaceClick(item.place.id);
+      scene3d.setLayer('training', trainingMarks(item));
+    },
+    onNext() {
+      scene3d.setLayer('training', null);
+      handlers.onPlaceClick(null);
+      updateBoard();
+    },
+    onExit() {
+      scene3d.setLayer('training', null);
+      scene3d.domElement.style.cursor = '';
+      handlers.onPlaceClick(null);
+      updateBoard();
+      handlers.onTrainingChange(false);
+    },
+  });
+
+  /** Le plateau suit l'entraînement : lieux visibles et bâtiments colorés. */
+  function updateBoard() {
+    panels.setBoardFilter(isShown);
+    highlightKey = null;
+    refreshHighlights();
+  }
+
+  trainBtn.addEventListener('click', () => {
+    if (training.isActive()) return;
+    if (!currentQuarter || !shownBuildings) return;
+    const inQuarter = places.filter((p) => pointInRing([p.lng, p.lat], currentQuarter.ring));
+    if (inQuarter.length === 0) {
+      setStatus(`Aucun lieu posé dans ${currentQuarter.name} : posez-en d'abord, puis entraînez-vous.`);
+      return;
+    }
+    setAddMode(false);
+    handlers.onTrainingChange(true);
+    handlers.onPlaceClick(null);
+    training.prepare(inQuarter, currentQuarter.name);
+    updateBoard();
+    scene3d.domElement.style.cursor = 'crosshair';
+    scene3d.frameBoard(); // vue d'ensemble : on cherche sur tout le plateau
+  });
+
+  /** Votre clic pendant l'entraînement : où est-il, et à quelle distance du vrai lieu ? */
+  function answer(event) {
+    const point = scene3d.pickGround(event);
+    if (!point) return;
+    const { lng, lat } = toLngLat(point.x, point.z);
+    if (!pointInRing([lng, lat], currentQuarter.ring)) return; // clic hors du plateau
+    const truth = toLocal(training.current().place.lng, training.current().place.lat);
+    training.guess(point, Math.hypot(point.x - truth.x, point.z - truth.z));
+  }
+
+  /** Repères : anneau vert au vrai lieu, anneau bleu à votre clic, trait entre les deux. */
+  function trainingMarks(item) {
+    const group = new Group();
+    const truth = toLocal(item.place.lng, item.place.lat);
+    const ring = (x, z, color) => {
+      const mesh = new Mesh(
+        new RingGeometry(18, 30, 48).rotateX(-Math.PI / 2).translate(x, 1, z),
+        // depthTest: false : visibles même derrière un immeuble
+        new MeshBasicMaterial({ color, side: DoubleSide, depthTest: false }),
+      );
+      mesh.renderOrder = 20;
+      return mesh;
+    };
+    group.add(ring(truth.x, truth.z, 0x2e9e5b));
+    if (item.guess) {
+      group.add(ring(item.guess.x, item.guess.z, 0x2f6fde));
+      const line = new Line(
+        new BufferGeometry().setFromPoints([new Vector3(item.guess.x, 1, item.guess.z), new Vector3(truth.x, 1, truth.z)]),
+        new LineBasicMaterial({ color: 0x2f6fde, depthTest: false }),
+      );
+      line.renderOrder = 20;
+      group.add(line);
+    }
+    return group;
+  }
 
   const quarters = await loadQuarters();
   fillSelect(select, quarters);
@@ -109,6 +233,7 @@ export async function createCityView(root, handlers) {
   async function loadAndShowQuarter(code) {
     const quarter = quarters.find((q) => q.code === code);
     if (!quarter) return false;
+    training.stop(); // changer de quartier termine l'entraînement
     currentQuarter = quarter;
     select.value = String(code);
 
@@ -149,7 +274,9 @@ export async function createCityView(root, handlers) {
       const ground = buildGround(context, inside);
       ground.group.add(structures.quays);
       scene3d.setCity([...buildCityGeometry(buildings), structures.tile], board, ground);
-      panels.setBoardFilter((place) => pointInRing([place.lng, place.lat], quarter.ring));
+      panels.setBoardFilter(isShown);
+      shownBuildings = buildings;
+      refreshHighlights();
       setStatus(`${quarter.name} (${arrLabel(quarter.arrondissement)}) · ${fmt(buildings.length)} bâtiments`);
       return true;
     } catch (err) {
@@ -236,6 +363,7 @@ export async function createCityView(root, handlers) {
   }
 
   function hide() {
+    training.stop();
     setAddMode(false);
     scene3d.stop();
   }
@@ -245,7 +373,9 @@ export async function createCityView(root, handlers) {
     hide,
     focusPlace,
     setAddMode,
-    renderPlaces: panels.render,
+    stopTraining: () => training.stop(),
+    isTraining: () => training.isActive(),
+    renderPlaces,
   };
 }
 

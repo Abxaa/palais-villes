@@ -31,13 +31,29 @@
         <!-- Éditeur du lieu sélectionné : caché tant que rien n'est sélectionné -->
         <section id="place-editor" class="editor" hidden>
           <label class="field">
-            <span>Titre</span>
-            <input id="editor-title" type="text" placeholder="ex. Fontaine Saint-Michel" />
+            <span>Titre <small class="field-hint">· le mot en français</small></span>
+            <input id="editor-title" type="text" placeholder="ex. état d'esprit" />
           </label>
 
+          <!-- Notes : la traduction japonaise, avec le clavier japonais (ui/kanaInput.js) -->
+          <div class="field">
+            <div class="field-head">
+              <label for="editor-notes">Notes <small class="field-hint">· la traduction japonaise</small></label>
+              <button id="kana-toggle" class="btn btn-small kana-toggle" type="button" aria-pressed="true">あ</button>
+            </div>
+            <textarea id="editor-notes" rows="3" lang="ja" spellcheck="false" autocomplete="off"
+              placeholder="Tapez en romaji (kimochi → きもち), puis choisissez le mot dans la liste"></textarea>
+            <ul id="kana-candidates" class="kana-candidates" role="listbox" aria-label="Mots proposés" hidden></ul>
+            <label class="check">
+              <input id="kana-reading" type="checkbox" checked />
+              Ajouter la lecture : 気持ち（きもち）
+            </label>
+            <small class="field-hint">↑ ↓ pour choisir, Entrée pour valider, Échap pour garder les kana. Dictionnaire : JMdict (EDRDG, CC BY-SA 4.0).</small>
+          </div>
+
           <label class="field">
-            <span>Notes</span>
-            <textarea id="editor-notes" rows="5" placeholder="Ce que ce lieu doit vous rappeler…"></textarea>
+            <span>Endroit <small class="field-hint">· rempli automatiquement</small></span>
+            <textarea id="editor-location" rows="3" placeholder="L'adresse apparaît ici quand vous posez le lieu"></textarea>
           </label>
 
           <div class="field">
@@ -74,6 +90,7 @@
               Importer…
               <input id="import-file" type="file" accept=".json,application/json" hidden />
             </label>
+            <button id="delete-all-btn" class="btn btn-small btn-danger" type="button">Tout supprimer</button>
           </div>
           <p class="hint">Vos lieux restent dans ce navigateur. Exportez-les régulièrement pour les garder en lieu sûr ou les ouvrir ailleurs.</p>
         </section>
@@ -91,16 +108,25 @@
               <input id="hidden-lines" type="checkbox" checked />
               Masquer les arêtes cachées
             </label>
+            <button id="train-btn" class="btn btn-small" type="button"
+              title="Retrouver de mémoire où sont vos lieux sur ce plateau">🎯 S'entraîner</button>
             <span id="status3d" class="status3d" role="status"></span>
             <button id="retry3d" class="btn btn-small" type="button" hidden>Réessayer</button>
           </div>
+          <!-- Encart du mode entraînement (training.js) -->
+          <div id="training" class="training" role="region" aria-label="Entraînement" aria-live="polite" hidden></div>
           <p id="help3d" class="help3d">Glisser : se déplacer · Clic droit : pivoter · Molette : zoom</p>
           <p class="attribution3d">Bâtiments, rues, eau, végétation © IGN – BD TOPO® · Quartiers © Ville de Paris (ODbL)</p>
         </section>
 
-        <div class="view-tabs" role="tablist" aria-label="Vue">
-          <button type="button" role="tab" data-view="map" aria-selected="true">Carte 2D</button>
-          <button type="button" role="tab" data-view="3d" aria-selected="false">Plateau 3D</button>
+        <div class="top-bar">
+          <!-- Plier / déplier le panneau de gauche, pour voir la carte en grand -->
+          <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-controls="sidebar"
+            aria-expanded="true" title="Masquer le panneau">◀</button>
+          <div class="view-tabs" role="tablist" aria-label="Vue">
+            <button type="button" role="tab" data-view="map" aria-selected="true">Carte 2D</button>
+            <button type="button" role="tab" data-view="3d" aria-selected="false">Plateau 3D</button>
+          </div>
         </div>
       </main>
     </div>

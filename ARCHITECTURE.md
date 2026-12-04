@@ -62,6 +62,8 @@ src/
     scene3d.js          scène, caméra limitée au plateau, clic sur le sol, rendu à la demande, niveau de détail (étape 2)
     quality.js          résolution adaptative, compteur ?fps
     panels.js           lieux en panneaux 3D, clic → sélection (étape 3)
+    placeBuildings.js   bâtiment de chaque lieu coloré sur le plateau (anneau au sol si hors bâtiment)
+    training.js         mode entraînement : questions, score, encart (cityView.js masque les lieux et lit les clics)
     placeCard.js        image + titre dessinés en texture     (étape 3)
   route/routePlayer.js  lecture du parcours, étape par étape   (étape 4)
 
@@ -99,3 +101,40 @@ On l'ouvre en cliquant sur un quartier de la carte 2D (bulle « Ouvrir le platea
 - **Ajouter un lieu.** En mode ajout, un clic lance un rayon depuis la caméra jusqu'au plan du sol (y = 0) ;
   le point touché, s'il est dans le quartier, devient le nouveau lieu.
 - Seuls les lieux du quartier affiché sont posés sur le plateau ; le parcours ouvre le plateau de chaque étape.
+
+## Adresse automatique des lieux
+
+Quand on pose ou déplace un lieu, `utils/geocode.js` interroge le géocodeur inverse de la Géoplateforme IGN
+(`data.geopf.fr/geocodage/reverse`, gratuit, sans clé). Seules les coordonnées sont envoyées. On obtient
+l'adresse la plus proche (Base Adresse Nationale) et le lieu nommé le plus proche (BD TOPO). `main.js` écrit
+ce bloc dans la section « Endroit » (`place.location`). La rue (`place.street`) s'affiche sur le panneau 3D.
+
+## Apprentissage du japonais
+
+Chaque lieu porte un mot : **Titre** = le mot en français, **Notes** = sa traduction japonaise.
+Sur le plateau, le panneau affiche le mot français en grand. Quand on clique sur le lieu (sélection),
+le panneau se « retourne » à moitié : une bande sombre dévoile la traduction.
+
+Saisie du japonais sans clavier japonais installé :
+
+    src/ja/romaji.js         romaji → kana (table de syllabes ; MAJUSCULES → katakana)
+    src/ja/dictionary.js     recherche des mots par lecture (dichotomie dans une liste triée)
+    src/ui/kanaInput.js      conversion pendant la frappe, liste de mots, ↑ ↓ Entrée Échap
+    scripts/build-ja-dict.mjs  fabrique public/data/ja-dict.json à partir de JMdict
+
+Le dictionnaire vient de **JMdict** (EDRDG, licence CC BY-SA 4.0), version JSON « jmdict-simplified ».
+On n'en garde que les mots courants et ceux qui ont une traduction française (≈ 34 000 lignes, 1,4 Mo,
+chargé à la première utilisation). Le sens affiché est en français quand il existe, sinon en anglais.
+
+## Mode entraînement
+
+Bouton « 🎯 S'entraîner » du plateau : les lieux du quartier affiché disparaissent. Pour chaque mot (ordre
+du parcours ou mélangé, question en français ou en japonais), on clique là où on pense l'avoir posé. Le vrai
+lieu réapparaît (anneau vert) avec votre clic (anneau bleu), la distance et la traduction. On se note
+soi-même (« Je l'avais » / « Raté ») ; à la fin : score et « Recommencer les ratés ». Le panneau de gauche
+est replié pendant la partie, car la liste et la section Endroit donneraient les réponses.
+
+## Panneau de gauche repliable
+
+Le bouton ◀ / ▶ (en haut à gauche) plie le panneau : la carte ou le plateau passent en pleine largeur.
+Le choix est retenu dans le navigateur (localStorage).

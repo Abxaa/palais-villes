@@ -44,6 +44,8 @@ export function addPlace({ lng, lat }) {
     lat,
     title: `Lieu ${places.size + 1}`,
     notes: '',
+    location: '',  // adresse et quartier, trouvés automatiquement (voir main.js)
+    street: null,  // nom de la rue, affiché sur le panneau 3D
     image: null,
     createdAt: now,
     updatedAt: now,
@@ -79,6 +81,14 @@ export function setPlaceImage(id, image) {
   updatePlace(id, {
     image: image ? { ...image, url: URL.createObjectURL(image.blob) } : null,
   });
+}
+
+/** Supprime tous les lieux d'un coup. */
+export function removeAll() {
+  for (const place of places.values()) releaseImage(place);
+  places.clear();
+  selectedId = null;
+  emit();
 }
 
 export function removePlace(id) {
@@ -121,8 +131,15 @@ export function selectPlace(id) {
  * l'image est { blob, width, height }, sans URL). On recrée ici les URL d'affichage.
  */
 function fromRecord(record) {
+  // Avant la section « Endroit », l'adresse était écrite en tête des notes.
+  // On l'en retire : les notes ne gardent que ce que vous y avez écrit.
+  let notes = record.notes ?? '';
+  if (record.location && notes.startsWith(record.location)) {
+    notes = notes.slice(record.location.length).replace(/^\s+/, '');
+  }
   return {
     ...record,
+    notes,
     image: record.image ? { ...record.image, url: URL.createObjectURL(record.image.blob) } : null,
   };
 }

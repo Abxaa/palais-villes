@@ -1,6 +1,8 @@
 // Panneau latéral : bouton d'ajout, éditeur du lieu sélectionné, liste des lieux.
 // Comme la carte, c'est une vue « bête » : render(state) + callbacks.
 
+import { attachKanaInput } from './kanaInput.js';
+
 /**
  * @param {HTMLElement} root
  * @param {{
@@ -17,6 +19,7 @@
  *   onRouteNext: () => void,
  *   onRouteStop: () => void,
  *   onExport: () => void,
+ *   onDeleteAll: () => void,
  *   onImportFile: (file: File) => void,
  * }} handlers
  */
@@ -28,6 +31,7 @@ export function createSidebar(root, handlers) {
   const editor = $('#place-editor');
   const titleInput = $('#editor-title');
   const notesInput = $('#editor-notes');
+  const locationInput = $('#editor-location');
   const imagePreview = $('#editor-image');
   const fileInput = $('#editor-file');
   const removeImageBtn = $('#editor-remove-image');
@@ -64,6 +68,8 @@ export function createSidebar(root, handlers) {
   const importInput = $('#import-file');
   const saveStatus = $('#save-status');
   exportBtn.addEventListener('click', handlers.onExport);
+  const deleteAllBtn = $('#delete-all-btn');
+  deleteAllBtn.addEventListener('click', handlers.onDeleteAll);
   importInput.addEventListener('change', () => {
     const file = importInput.files[0];
     if (file) handlers.onImportFile(file);
@@ -72,7 +78,17 @@ export function createSidebar(root, handlers) {
 
   // Enregistrement à chaque frappe : pas de bouton « Sauvegarder » à oublier.
   titleInput.addEventListener('input', () => handlers.onChange(currentId, { title: titleInput.value }));
-  notesInput.addEventListener('input', () => handlers.onChange(currentId, { notes: notesInput.value }));
+  const saveNotes = () => handlers.onChange(currentId, { notes: notesInput.value });
+  // Le clavier japonais d'abord : il convertit le texte avant qu'on ne l'enregistre.
+  const kana = attachKanaInput({
+    textarea: notesInput,
+    toggle: $('#kana-toggle'),
+    readingBox: $('#kana-reading'),
+    list: $('#kana-candidates'),
+    onValue: saveNotes,
+  });
+  notesInput.addEventListener('input', saveNotes);
+  locationInput.addEventListener('input', () => handlers.onChange(currentId, { location: locationInput.value }));
 
   fileInput.addEventListener('change', () => {
     const file = fileInput.files[0];
@@ -159,6 +175,12 @@ export function createSidebar(root, handlers) {
       currentId = place.id;
       titleInput.value = place.title;
       notesInput.value = place.notes;
+      locationInput.value = place.location ?? '';
+      kana.close();
+    } else if ((place.location ?? '') !== locationInput.value && document.activeElement !== locationInput) {
+      // L'adresse est arrivée (ou a changé après un déplacement) sans passer
+      // par ce champ : on l'affiche, sauf si vous êtes en train d'y écrire.
+      locationInput.value = place.location ?? '';
     }
     imagePreview.hidden = !place.image;
     if (place.image) imagePreview.src = place.image.url;
@@ -184,6 +206,7 @@ export function createSidebar(root, handlers) {
 
   function render({ places, selectedId }) {
     exportBtn.disabled = places.length === 0;
+    deleteAllBtn.disabled = places.length === 0;
     renderList(places, selectedId);
     renderEditor(places.find((p) => p.id === selectedId) ?? null);
   }

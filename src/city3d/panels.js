@@ -74,7 +74,7 @@ export function createPanelLayer(scene3d, handlers) {
     anchor.add(pole, board);
     root.add(anchor);
 
-    const entry = { anchor, pole, board, card, frame, place: null, number: 0, version: 0, removed: false };
+    const entry = { anchor, pole, board, card, frame, place: null, number: 0, revealed: false, version: 0, removed: false };
     setPanelSize(entry, 16 / 9); // provisoire, en attendant la carte
     return entry;
   }
@@ -92,13 +92,13 @@ export function createPanelLayer(scene3d, handlers) {
   }
 
   /** Redessine la carte du lieu. C'est asynchrone, à cause du décodage de l'image. */
-  async function updateCard(entry, place, number) {
+  async function updateCard(entry, place, number, revealed) {
     // Numéro de version : si le lieu change encore pendant le dessin (frappe
     // rapide dans le titre), seul le dernier résultat est appliqué.
     const version = ++entry.version;
     let canvas;
     try {
-      canvas = await drawPlaceCard(place, number);
+      canvas = await drawPlaceCard(place, number, { revealed });
     } catch (err) {
       console.error(err);
       return;
@@ -154,16 +154,21 @@ export function createPanelLayer(scene3d, handlers) {
       }
       const number = index + 1;
       const old = entry.place;
-      if (old !== place || entry.number !== number) {
+      // Le lieu sélectionné (cliqué) dévoile sa traduction japonaise (les notes).
+      const revealed = place.id === selectedId;
+      if (old !== place || entry.number !== number || entry.revealed !== revealed) {
         const { x, z } = toLocal(place.lng, place.lat);
         entry.anchor.position.set(x, 0, z);
-        // On ne redessine la carte que si ce qu'elle affiche a changé. Modifier
-        // les notes ou la position ne la touche pas.
-        if (!old || old.title !== place.title || old.image !== place.image || entry.number !== number) {
-          updateCard(entry, place, number);
-        }
+        // On ne redessine la carte que si ce qu'elle affiche a changé. La
+        // position, elle, ne la touche pas.
+        const changed = !old || old.title !== place.title || old.street !== place.street ||
+          old.image !== place.image || entry.number !== number ||
+          (revealed !== entry.revealed && place.notes.trim() !== '') ||
+          (revealed && old.notes !== place.notes);
         entry.place = place;
         entry.number = number;
+        entry.revealed = revealed;
+        if (changed) updateCard(entry, place, number, revealed);
       }
       setSelected(entry, place.id === selectedId);
       entry.anchor.visible = isOnBoard(place);

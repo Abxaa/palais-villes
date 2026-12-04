@@ -214,5 +214,8 @@ export function createMapView(container, handlers) {
     return { lng, lat };
   }
 
-  return { map, render, setAddMode, flyTo, fitPlaces, getCenter };
+  /** La carte a changé de taille (panneau plié ou déplié). */
+  const resize = () => map.resize();
+
+  return { map, render, setAddMode, flyTo, fitPlaces, getCenter, resize };
 }

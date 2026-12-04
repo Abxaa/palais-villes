@@ -15,6 +15,8 @@ import { prepareImage } from './utils/image.js';
 import * as db from './storage/db.js';
 import { createAutosave } from './storage/autosave.js';
 import { exportPalace, parsePalaceFile, ImportError } from './storage/exportImport.js';
+import { describeLocation } from './utils/geocode.js';
+import { loadQuarters, findQuarterAt } from './city3d/quarters.js';
 
 // « Mode ajout » : un état d'interface temporaire, pas une donnée du palais.
 // Il reste donc ici plutôt que dans le store.
@@ -29,9 +31,61 @@ function setAddMode(on) {
 
 /** Un lieu vient d'être posé (sur la carte ou sur le plateau). */
 function addPlaceAt(lngLat) {
-  store.addPlace(lngLat);
+  const place = store.addPlace(lngLat);
   setAddMode(false);
   sidebar.focusTitle();
+  locatePlace(place.id);
+}
+
+// --- « Où est ce lieu ? » ---------------------------------------------------------
+//
+// Dès qu'un lieu est posé (ou déplacé), on demande son adresse et le lieu
+// connu le plus proche, et on les écrit dans la section « Endroit »
+// (place.location) :
+//
+//   📍 4 Rue du Cardinal Guibert, 75018 Paris
+//   Près de : Basilique du Sacré-Cœur
+//   Quartier : Clignancourt (18e)
+//
+// Les notes, elles, sont réservées à la traduction japonaise.
+
+/** Une demande en cours par lieu : un déplacement annule la précédente. */
+const locating = new Map();
+
+async function locatePlace(id) {
+  const place = store.getState().places.find((p) => p.id === id);
+  if (!place) return;
+  locating.get(id)?.abort();
+  const controller = new AbortController();
+  locating.set(id, controller);
+  const { signal } = controller;
+
+  try {
+    const [info, quarters] = await Promise.all([
+      describeLocation(place.lng, place.lat, { signal }),
+      loadQuarters().catch(() => []), // sans la liste des quartiers, on se passe de cette ligne
+    ]);
+    if (signal.aborted) return;
+
+    const quarter = findQuarterAt(quarters, place.lng, place.lat);
+    const lines = [];
+    if (info.address) lines.push(`📍 ${info.address}`);
+    if (info.near) lines.push(`Près de : ${info.near}`);
+    if (quarter) {
+      const arr = quarter.arrondissement === 1 ? '1er' : `${quarter.arrondissement}e`;
+      lines.push(`Quartier : ${quarter.name} (${arr})`);
+    }
+    const location = lines.join('\n');
+
+    // Rien trouvé (hors de France…) : on garde l'endroit déjà connu.
+    if (!location) return;
+    store.updatePlace(id, { location, street: info.street });
+  } catch (err) {
+    // Hors ligne, service indisponible… : l'endroit reste simplement tel quel.
+    if (err.name !== 'AbortError') console.warn('Adresse introuvable :', err);
+  } finally {
+    if (locating.get(id) === controller) locating.delete(id);
+  }
 }
 
 const mapView = createMapView(document.getElementById('map'), {
@@ -45,6 +99,7 @@ const mapView = createMapView(document.getElementById('map'), {
   onMarkerMoved(id, lngLat) {
     store.updatePlace(id, lngLat);
     store.selectPlace(id);
+    locatePlace(id); // nouvelle adresse
   },
 });
 
@@ -67,6 +122,7 @@ const player = createRoutePlayer({
 const sidebar = createSidebar(document.getElementById('sidebar'), {
   onAddToggle() {
     // Le lieu se pose sur la vue affichée : la carte 2D ou le plateau 3D.
+    if (cityView?.isTraining()) cityView.stopTraining();
     setAddMode(!addMode);
   },
   onSelect(id) {
@@ -101,6 +157,16 @@ const sidebar = createSidebar(document.getElementById('sidebar'), {
   onRoutePrev: () => player.prev(),
   onRouteNext: () => player.next(),
   onRouteStop: () => player.stop(),
+  onDeleteAll() {
+    const n = store.getState().places.length;
+    const ok = confirm(
+      `Supprimer les ${n} lieu(x) ?\n\nCette action est définitive. ` +
+        'Exportez-les d’abord (bouton « Exporter ») si vous voulez pouvoir les récupérer.',
+    );
+    if (!ok) return;
+    player.stop();
+    store.removeAll();
+  },
   async onExport() {
     try {
       await exportPalace(store.getState().places);
@@ -130,6 +196,53 @@ const sidebar = createSidebar(document.getElementById('sidebar'), {
     mapView.fitPlaces(store.getState().places);
   },
 });
+
+// --- Panneau de gauche repliable ------------------------------------------------
+//
+// Plié, le panneau disparaît (display: none) et la vue prend toute la largeur.
+// Le plateau 3D suit tout seul (il surveille sa taille avec un ResizeObserver) ;
+// on prévient MapLibre pour la carte 2D. Le choix est retenu dans ce navigateur.
+
+const appEl = document.getElementById('app');
+const sidebarToggle = document.getElementById('sidebar-toggle');
+const SIDEBAR_KEY = 'palais.sidebarCollapsed';
+
+/** remember : retenir ce choix (pas quand c'est l'entraînement qui plie le panneau) */
+function setSidebarCollapsed(collapsed, { remember = true } = {}) {
+  appEl.classList.toggle('sidebar-collapsed', collapsed);
+  sidebarToggle.textContent = collapsed ? '▶' : '◀';
+  sidebarToggle.title = collapsed ? 'Afficher le panneau' : 'Masquer le panneau (plein écran)';
+  sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
+  mapView.resize();
+  if (!remember) return;
+  try {
+    localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0');
+  } catch { /* stockage indisponible : tant pis, ce n'est qu'un confort */ }
+}
+sidebarToggle.addEventListener('click', () => setSidebarCollapsed(!appEl.classList.contains('sidebar-collapsed')));
+try {
+  setSidebarCollapsed(localStorage.getItem(SIDEBAR_KEY) === '1');
+} catch {
+  setSidebarCollapsed(false);
+}
+
+// --- Entraînement ------------------------------------------------------------------
+//
+// Pendant l'entraînement, le panneau de gauche est replié : la liste des lieux
+// et leur « Endroit » donneraient les réponses. On le rouvre ensuite s'il
+// était ouvert avant.
+
+let sidebarWasCollapsed = false;
+function onTrainingChange(active) {
+  if (active) {
+    if (addMode) setAddMode(false);
+    player.stop();
+    sidebarWasCollapsed = appEl.classList.contains('sidebar-collapsed');
+    setSidebarCollapsed(true, { remember: false });
+  } else {
+    setSidebarCollapsed(sidebarWasCollapsed, { remember: false });
+  }
+}
 
 // --- Bascule entre carte 2D et plateau 3D -------------------------------------
 //
@@ -166,6 +279,7 @@ async function setView(view, { quarterCode = null } = {}) {
         .then((m) => m.createCityView(view3dEl, {
           onPlaceClick: (id) => store.selectPlace(id),
           onBoardAdd: addPlaceAt,
+          onTrainingChange,
         }))
         .then((created) => {
           // La vue 3D devient un abonné du store, exactement comme la carte 2D.
@@ -198,7 +312,8 @@ async function setView(view, { quarterCode = null } = {}) {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (addMode) setAddMode(false);
+    if (cityView?.isTraining()) cityView.stopTraining();
+    else if (addMode) setAddMode(false);
     else if (player.isActive()) player.stop();
     return;
   }

@@ -60,11 +60,30 @@ html, body {
    MapLibre le font. On force donc aussi tous les descendants. */
 .is-hidden, .is-hidden * { visibility: hidden !important; }
 
-/* Onglets Carte 2D / Vue 3D, posés au-dessus des vues */
-.view-tabs {
+/* En haut à gauche, au-dessus des vues : bouton du panneau et onglets */
+.top-bar {
   position: absolute;
   top: 10px;
   left: 10px;
+  display: flex;
+  gap: 8px;
+}
+.sidebar-toggle {
+  width: 38px;
+  font: inherit;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.15);
+  cursor: pointer;
+}
+.sidebar-toggle:hover { color: var(--accent); }
+/* Panneau plié : il disparaît, la carte prend toute la largeur */
+#app.sidebar-collapsed #sidebar { display: none; }
+
+/* Onglets Carte 2D / Plateau 3D */
+.view-tabs {
   display: flex;
   padding: 3px;
   gap: 2px;
@@ -297,3 +316,49 @@ html, body {
 .quarter-popup strong { font-size: 1rem; }
 .quarter-popup span { color: var(--muted); }
 .quarter-popup button { margin-top: 6px; }
+
+/* Éditeur : clavier japonais et liste de mots */
+.field-hint { font-weight: 400; color: var(--muted); }
+.field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kana-toggle { min-width: 34px; font-size: 0.95rem; line-height: 1; }
+.kana-toggle[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
+.field textarea[lang="ja"] { font-size: 1.05rem; font-family: "Yu Gothic UI", "Yu Gothic", Meiryo, "Noto Sans JP", system-ui, sans-serif; }
+.check { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted); cursor: pointer; }
+.kana-candidates {
+  list-style: none; margin: 0; padding: 4px; max-height: 230px; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+.kana-candidates li {
+  display: flex; align-items: baseline; gap: 8px; padding: 5px 8px; border-radius: 6px;
+  cursor: pointer; color: var(--text, #1f2328);
+}
+.kana-candidates li.is-active, .kana-candidates li:hover { background: var(--accent-soft); }
+.kana-word { font-size: 1.1rem; font-family: "Yu Gothic UI", "Yu Gothic", Meiryo, "Noto Sans JP", sans-serif; white-space: nowrap; }
+.kana-reading { font-size: 0.8rem; color: var(--accent); white-space: nowrap; }
+.kana-meaning { font-size: 0.78rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.kana-message { color: var(--muted); font-size: 0.85rem; cursor: default; }
+
+/* Mode entraînement : encart en haut à droite, pour ne pas cacher le plateau */
+.training {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: min(360px, calc(100% - 20px));
+  padding: 12px 14px;
+  background: rgb(255 255 255 / 0.96);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.18);
+}
+.training-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.training-body { display: flex; flex-direction: column; gap: 8px; }
+.training-body p { margin: 0; }
+.training-step { font-size: 0.8rem; color: var(--muted); }
+.training-word { font-size: 1.6rem; font-weight: 700; color: var(--accent); }
+.training-answer { font-size: 1.2rem; font-weight: 600; }
+.training-ja { font-family: "Yu Gothic UI", "Yu Gothic", Meiryo, "Noto Sans JP", sans-serif; }
+.training-score { font-size: 1.5rem; font-weight: 700; }
+.training-ok { color: #2e7d4f; border-color: #2e7d4f; }
+.training-miss { color: var(--danger); border-color: var(--danger); }
+.btn-quiet { border-color: transparent; background: none; color: var(--muted); }

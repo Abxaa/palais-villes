@@ -36,6 +36,8 @@ export async function exportPalace(places) {
         lat: p.lat,
         title: p.title,
         notes: p.notes,
+        location: p.location ?? '',
+        street: p.street ?? null,
         createdAt: p.createdAt,
         updatedAt: p.updatedAt,
         image: p.image
@@ -120,6 +122,9 @@ export async function parsePalaceFile(file) {
       lat,
       title: typeof raw.title === 'string' ? raw.title.slice(0, MAX_TITLE) : '',
       notes: typeof raw.notes === 'string' ? raw.notes.slice(0, MAX_NOTES) : '',
+      // Ajoutés plus tard : absents des anciens fichiers, d'où les valeurs par défaut
+      location: typeof raw.location === 'string' ? raw.location.slice(0, MAX_NOTES) : '',
+      street: typeof raw.street === 'string' ? raw.street.slice(0, MAX_TITLE) : null,
       image: raw.image ? await parseImage(raw.image, where) : null,
       createdAt: isNumberIn(raw.createdAt, 0, Infinity) ? raw.createdAt : now,
       updatedAt: isNumberIn(raw.updatedAt, 0, Infinity) ? raw.updatedAt : now,

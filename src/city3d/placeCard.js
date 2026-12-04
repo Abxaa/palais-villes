@@ -8,11 +8,16 @@
 
 const W = 512;              // largeur de la carte en pixels
 const BAR = 88;             // hauteur de la bande de titre
-const NO_IMAGE_H = 256;     // hauteur de la zone colorée quand il n'y a pas d'image
+const NO_IMAGE_H = 200;     // hauteur de la zone colorée (avec le mot en grand) quand il n'y a pas d'image
 const MIN_IMAGE_H = 160;    // une image très large est recadrée…
 const MAX_IMAGE_H = 768;    // …une très haute aussi
-const COLORS = { accent: '#b4532a', bar: '#ffffff', text: '#1f2328' };
+const COLORS = { accent: '#b4532a', bar: '#ffffff', text: '#1f2328', muted: '#6b7280', back: '#1f2328' };
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+// Polices japonaises de Windows (Yu Gothic, Meiryo), puis de macOS et Linux
+const FONT_JA = '"Yu Gothic UI", "Yu Gothic", Meiryo, "Hiragino Sans", "Noto Sans JP", sans-serif';
+const JA_LINE = 54;       // hauteur d'une ligne de japonais
+const JA_PADDING = 18;
+const JA_MAX_LINES = 3;
 
 // Décoder une image coûte cher. On garde le résultat pour chaque Blob, afin de
 // ne pas le redécoder à chaque frappe dans le titre. Avec une WeakMap, l'entrée
@@ -28,11 +33,12 @@ function getBitmap(blob) {
 }
 
 /**
- * @param {{ title: string, image: { blob: Blob } | null }} place
+ * @param {{ title: string, notes: string, street?: string | null, image: { blob: Blob } | null }} place
  * @param {number} number  numéro affiché (position dans la liste)
+ * @param {{ revealed?: boolean }} options  revealed : afficher aussi la traduction (les notes)
  * @returns {Promise<HTMLCanvasElement>}
  */
-export async function drawPlaceCard(place, number) {
+export async function drawPlaceCard(place, number, { revealed = false } = {}) {
   const bitmap = place.image ? await getBitmap(place.image.blob) : null;
   const imageH = bitmap
     ? clamp(Math.round((W * bitmap.height) / bitmap.width), MIN_IMAGE_H, MAX_IMAGE_H)
@@ -40,19 +46,30 @@ export async function drawPlaceCard(place, number) {
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
-  canvas.height = imageH + BAR;
+  // Traduction : les premières lignes non vides des notes, sous la bande de titre
+  const jaLines = revealed
+    ? place.notes.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, JA_MAX_LINES)
+    : [];
+  const jaH = jaLines.length > 0 ? jaLines.length * JA_LINE + 2 * JA_PADDING : 0;
+  canvas.height = imageH + BAR + jaH;
   const ctx = canvas.getContext('2d');
 
   if (bitmap) {
     drawCover(ctx, bitmap, W, imageH);
   } else {
+    // Sans image, le mot français s'affiche en grand : c'est lui qu'on révise.
     ctx.fillStyle = COLORS.accent;
     ctx.fillRect(0, 0, W, imageH);
     ctx.fillStyle = '#fff';
-    ctx.font = `700 120px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(number), W / 2, imageH / 2);
+    const word = place.title || String(number);
+    let size = 76; // on réduit la police jusqu'à ce que le mot tienne
+    do {
+      ctx.font = `700 ${size}px ${FONT}`;
+      size -= 4;
+    } while (size > 36 && ctx.measureText(word).width > W - 40);
+    ctx.fillText(fitText(ctx, word, W - 40), W / 2, imageH / 2);
   }
 
   // Bande de titre : pastille numérotée et titre
@@ -74,7 +91,28 @@ export async function drawPlaceCard(place, number) {
   ctx.font = `600 32px ${FONT}`;
   ctx.textAlign = 'left';
   const maxWidth = W - BAR - 20;
-  ctx.fillText(fitText(ctx, place.title || '(sans titre)', maxWidth), BAR + 4, barY + BAR / 2 + 1);
+  // Avec une rue connue, le titre remonte pour lui laisser une 2e ligne.
+  const titleY = place.street ? barY + 32 : barY + BAR / 2 + 1;
+  ctx.fillText(fitText(ctx, place.title || '(sans titre)', maxWidth), BAR + 4, titleY);
+  if (place.street) {
+    ctx.fillStyle = COLORS.muted;
+    ctx.font = `400 22px ${FONT}`;
+    ctx.fillText(fitText(ctx, place.street, maxWidth), BAR + 4, barY + 64);
+  }
+
+  // Le « dos de la carte » : la traduction japonaise, en blanc sur fond sombre
+  if (jaH > 0) {
+    const y0 = barY + BAR;
+    ctx.fillStyle = COLORS.back;
+    ctx.fillRect(0, y0, W, jaH);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `500 40px ${FONT_JA}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    jaLines.forEach((line, i) => {
+      ctx.fillText(fitText(ctx, line, W - 32), W / 2, y0 + JA_PADDING + JA_LINE * (i + 0.5));
+    });
+  }
 
   return canvas;
 }
