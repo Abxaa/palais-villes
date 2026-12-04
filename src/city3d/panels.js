@@ -29,10 +29,10 @@ const FRAME = 0.25;      // m, épaisseur du cadre
 // garde donc à peu près la même taille à l'écran. Il s'élève aussi au-dessus
 // des toits. MAX_SCALE évite des panneaux démesurés : sur le plateau, ils
 // restent des « pions », à l'échelle du quartier.
-const REFERENCE_DISTANCE = 50;
-const MAX_SCALE = 14;
+const REFERENCE_DISTANCE = 90;
+const MAX_SCALE = 9;
 
-const COLORS = { frame: 0x2b2f36, selected: 0xb4532a, pole: 0xb4532a };
+const COLORS = { frame: 0x2b2f36, selected: 0x04773b, pole: 0x058e3f };
 
 // Le mât est le même segment (0,0,0) → (0,1,0) pour tous les lieux :
 // une seule géométrie partagée, étirée par scale.y.

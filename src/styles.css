@@ -4,8 +4,16 @@
   --text: #1f2328;
   --muted: #6b7280;
   --border: #dedbd4;
-  --accent: #b4532a;       /* terre cuite, comme les toits parisiens */
-  --accent-soft: #f6e4da;
+  /* Palette verte, du plus clair au plus foncé :
+     #069E2D · #058E3F · #04773B · #036016 · #03440C */
+  --green-1: #069e2d;
+  --green-2: #058e3f;
+  --green-3: #04773b;
+  --green-4: #036016;
+  --green-5: #03440c;
+  --accent: var(--green-3);      /* boutons, onglets : le blanc y reste lisible */
+  --accent-text: var(--green-4); /* texte en couleur sur fond clair */
+  --accent-soft: #e3f2e6;        /* fond très clair (sélection, survol) */
   --danger: #b42318;
   --radius: 8px;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -195,7 +203,7 @@ html, body {
 }
 .btn:hover { border-color: var(--muted); }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-.btn-primary:hover { filter: brightness(1.08); border-color: var(--accent); }
+.btn-primary:hover { background: var(--green-2); border-color: var(--green-2); }
 .btn-primary.is-active { background: var(--bg); color: var(--accent); }
 .btn-danger { color: var(--danger); }
 .btn:disabled { opacity: 0.45; cursor: default; }
@@ -335,7 +343,7 @@ html, body {
 }
 .kana-candidates li.is-active, .kana-candidates li:hover { background: var(--accent-soft); }
 .kana-word { font-size: 1.1rem; font-family: "Yu Gothic UI", "Yu Gothic", Meiryo, "Noto Sans JP", sans-serif; white-space: nowrap; }
-.kana-reading { font-size: 0.8rem; color: var(--accent); white-space: nowrap; }
+.kana-reading { font-size: 0.8rem; color: var(--accent-text); white-space: nowrap; }
 .kana-meaning { font-size: 0.78rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .kana-message { color: var(--muted); font-size: 0.85rem; cursor: default; }
 
@@ -355,10 +363,10 @@ html, body {
 .training-body { display: flex; flex-direction: column; gap: 8px; }
 .training-body p { margin: 0; }
 .training-step { font-size: 0.8rem; color: var(--muted); }
-.training-word { font-size: 1.6rem; font-weight: 700; color: var(--accent); }
+.training-word { font-size: 1.6rem; font-weight: 700; color: var(--accent-text); }
 .training-answer { font-size: 1.2rem; font-weight: 600; }
 .training-ja { font-family: "Yu Gothic UI", "Yu Gothic", Meiryo, "Noto Sans JP", sans-serif; }
 .training-score { font-size: 1.5rem; font-weight: 700; }
-.training-ok { color: #2e7d4f; border-color: #2e7d4f; }
+.training-ok { color: var(--green-4); border-color: var(--green-4); }
 .training-miss { color: var(--danger); border-color: var(--danger); }
 .btn-quiet { border-color: transparent; background: none; color: var(--muted); }

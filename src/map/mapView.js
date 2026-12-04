@@ -68,7 +68,7 @@ export function createMapView(container, handlers) {
       type: 'fill',
       source: 'quartiers',
       paint: {
-        'fill-color': '#b4532a',
+        'fill-color': '#069e2d',
         // « feature-state » : un état que l'on change depuis le code (ici, survolé ou non)
         'fill-opacity': ['case', ['boolean', ['feature-state', 'hover'], false], 0.14, 0],
       },
@@ -77,7 +77,7 @@ export function createMapView(container, handlers) {
       id: 'quartiers-line',
       type: 'line',
       source: 'quartiers',
-      paint: { 'line-color': '#b4532a', 'line-opacity': 0.45, 'line-width': 1.2 },
+      paint: { 'line-color': '#058e3f', 'line-opacity': 0.5, 'line-width': 1.2 },
     });
   });
 

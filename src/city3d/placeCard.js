@@ -15,7 +15,8 @@ const BAR = 88;             // hauteur de la bande de titre
 const NO_IMAGE_H = 200;     // hauteur de la zone colorée (avec le mot en grand) quand il n'y a pas d'image
 const MIN_IMAGE_H = 160;    // une image très large est recadrée…
 const MAX_IMAGE_H = 768;    // …une très haute aussi
-const COLORS = { accent: '#b4532a', bar: '#ffffff', text: '#1f2328', muted: '#6b7280', back: '#1f2328' };
+// Couleurs de la palette verte (voir styles.css) ; back : bande de la traduction
+const COLORS = { accent: '#04773b', bar: '#ffffff', text: '#1f2328', muted: '#6b7280', back: '#03440c' };
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 // Polices japonaises de Windows (Yu Gothic, Meiryo), puis de macOS et Linux
 const FONT_JA = '"Yu Gothic UI", "Yu Gothic", Meiryo, "Hiragino Sans", "Noto Sans JP", sans-serif';

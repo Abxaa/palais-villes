@@ -17,8 +17,8 @@ import { toLocal } from './projection.js';
 import { pointInRing } from '../utils/geo.js';
 
 const COLORS = {
-  roof: 0xe08a4f,   // accent éclairci : un toit bien visible
-  edges: 0x8f3a18,  // accent foncé, pour le contour
+  roof: 0x069e2d,   // le vert le plus vif de la palette : un toit bien visible
+  edges: 0x03440c,  // le plus foncé, pour le contour
 };
 
 const ROOF_LIFT = 0.4; // m au-dessus du toit, pour ne pas se confondre avec lui

@@ -179,7 +179,7 @@ export async function createCityView(root, handlers) {
       mesh.renderOrder = 20;
       return mesh;
     };
-    group.add(ring(truth.x, truth.z, 0x2e9e5b));
+    group.add(ring(truth.x, truth.z, 0x069e2d));
     if (item.guess) {
       group.add(ring(item.guess.x, item.guess.z, 0x2f6fde));
       const line = new Line(

@@ -25,7 +25,7 @@ export const BOARD_COLORS = {
   stone: new Color(0xd6cdbb),
   earth: new Color(0xa3845f),
   earthDark: new Color(0x6f573e),
-  edge: 0xb4532a,         // liseré du dessus, couleur d'accent de l'appli
+  edge: 0x058e3f,         // liseré du dessus, vert de la palette de l'appli
   bottomEdge: 0x5a4632,
 };
 
