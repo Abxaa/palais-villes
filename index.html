@@ -13,6 +13,11 @@
   <body>
     <div id="app">
       <aside id="sidebar">
+        <!-- Sur téléphone seulement : la poignée qui replie / déplie le panneau du bas -->
+        <button id="sheet-handle" class="sheet-handle" type="button" aria-controls="sidebar" aria-expanded="true">
+          <span class="sheet-grip" aria-hidden="true"></span>
+          <span id="sheet-label">▾ Réduire</span>
+        </button>
         <header class="sidebar-header">
           <h1>Palais des villes</h1>
           <p class="subtitle">Paris</p>

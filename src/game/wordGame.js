@@ -194,7 +194,8 @@ export function createWordGame({ setup, box, onStart, onExit }) {
     const tools = el('div', 'wg-tools');
     if (phase === 'memorize') tools.append(el('span', 'wg-clock', clockText()));
     tools.append(
-      button(minimized ? '▾' : '▴', () => { minimized = !minimized; render(); }, 'btn btn-small btn-quiet'),
+      // Réduire l'encart : il ne reste que sa barre de titre, et tout le plateau est visible.
+      button(minimized ? 'Afficher' : 'Réduire', () => { minimized = !minimized; render(); }, 'btn btn-small btn-quiet'),
       button('Quitter', () => {
         if (phase === 'done' || confirm('Quitter cette partie ?')) stop();
       }, 'btn btn-small btn-quiet'),

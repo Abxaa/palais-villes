@@ -217,6 +217,10 @@ const sidebar = createSidebar(document.getElementById('sidebar'), {
 
 const appEl = document.getElementById('app');
 const sidebarToggle = document.getElementById('sidebar-toggle');
+// Sur téléphone, le panneau est en bas de l'écran : on le replie avec une
+// poignée en haut du panneau. Repliée, il ne reste que cette poignée.
+const sheetHandle = document.getElementById('sheet-handle');
+const sheetLabel = document.getElementById('sheet-label');
 const SIDEBAR_KEY = 'palais.sidebarCollapsed';
 
 /** remember : retenir ce choix (pas quand c'est l'entraînement qui plie le panneau) */
@@ -225,13 +229,17 @@ function setSidebarCollapsed(collapsed, { remember = true } = {}) {
   sidebarToggle.textContent = collapsed ? '▶' : '◀';
   sidebarToggle.title = collapsed ? 'Afficher le panneau' : 'Masquer le panneau (plein écran)';
   sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
+  sheetLabel.textContent = collapsed ? '▴ Palais des villes' : '▾ Réduire';
+  sheetHandle.setAttribute('aria-expanded', String(!collapsed));
   mapView.resize();
   if (!remember) return;
   try {
     localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0');
   } catch { /* stockage indisponible : tant pis, ce n'est qu'un confort */ }
 }
-sidebarToggle.addEventListener('click', () => setSidebarCollapsed(!appEl.classList.contains('sidebar-collapsed')));
+const toggleSidebar = () => setSidebarCollapsed(!appEl.classList.contains('sidebar-collapsed'));
+sidebarToggle.addEventListener('click', toggleSidebar);
+sheetHandle.addEventListener('click', toggleSidebar);
 try {
   setSidebarCollapsed(localStorage.getItem(SIDEBAR_KEY) === '1');
 } catch {
@@ -245,15 +253,29 @@ try {
 // était ouvert avant.
 
 let sidebarWasCollapsed = false;
+
+/**
+ * Mode « partie en cours » : le panneau est replié et, sur téléphone, tout ce
+ * qui n'est pas le plateau ou l'encart de la partie disparaît (classe
+ * in-game, voir styles.css).
+ */
+function setGameLayout(active) {
+  if (active) {
+    sidebarWasCollapsed = appEl.classList.contains('sidebar-collapsed');
+    appEl.classList.add('in-game');
+    setSidebarCollapsed(true, { remember: false });
+  } else {
+    appEl.classList.remove('in-game');
+    setSidebarCollapsed(sidebarWasCollapsed, { remember: false });
+  }
+}
+
 function onTrainingChange(active) {
   if (active) {
     if (addMode) setAddMode(false);
     player.stop();
-    sidebarWasCollapsed = appEl.classList.contains('sidebar-collapsed');
-    setSidebarCollapsed(true, { remember: false });
-  } else {
-    setSidebarCollapsed(sidebarWasCollapsed, { remember: false });
   }
+  setGameLayout(active);
 }
 
 // --- Entraînement « liste de mots » ------------------------------------------------
@@ -269,14 +291,13 @@ const wordGame = createWordGame({
     player.stop();
     store.selectPlace(null);
     cityView?.stopTraining();
-    sidebarWasCollapsed = appEl.classList.contains('sidebar-collapsed');
-    setSidebarCollapsed(true, { remember: false });
+    setGameLayout(true);
     await setView('3d', { quarterCode: quarter.code });
     cityView?.setPlacesHidden(true);
   },
   onExit() {
     cityView?.setPlacesHidden(false);
-    setSidebarCollapsed(sidebarWasCollapsed, { remember: false });
+    setGameLayout(false);
   },
 });
 

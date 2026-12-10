@@ -176,10 +176,52 @@ html, body {
   .help3d { display: none; } /* au doigt : 1 doigt = déplacer, 2 doigts = pivoter/zoomer */
 }
 
+/* Poignée du panneau : seulement sur téléphone (voir plus bas) */
+.sheet-handle { display: none; }
+
 /* Sur petit écran : la carte en haut, le panneau en dessous */
 @media (max-width: 700px) {
   #app { flex-direction: column-reverse; }
-  #sidebar { width: 100%; height: 45%; border-right: none; border-top: 1px solid var(--border); }
+  #sidebar {
+    width: 100%; height: 50%; padding-top: 0; border-right: none; border-top: 1px solid var(--border);
+    box-shadow: 0 -2px 10px rgb(0 0 0 / 0.08);
+  }
+
+  /* La poignée, collée en haut du panneau quand on le fait défiler */
+  .sheet-handle {
+    position: sticky; top: 0; z-index: 2;
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    flex-shrink: 0;
+    margin: 0 -16px; padding: 6px 0 8px;
+    font: inherit; font-size: 0.85rem; font-weight: 600; color: var(--accent-text);
+    background: var(--panel); border: none; border-bottom: 1px solid var(--border);
+    cursor: pointer;
+  }
+  .sheet-grip { width: 40px; height: 4px; border-radius: 2px; background: var(--border); }
+
+  /* Panneau replié : il ne reste que la poignée, la carte prend tout l'écran */
+  #app.sidebar-collapsed #sidebar { display: flex; height: auto; overflow: hidden; padding-bottom: 0; }
+  #app.sidebar-collapsed #sidebar > :not(.sheet-handle) { display: none; }
+  #app.sidebar-collapsed .sheet-handle { border-bottom: none; padding-bottom: 10px; }
+
+  /* La poignée remplace le bouton ◀ du haut */
+  .sidebar-toggle { display: none; }
+
+  /* Barre d'outils du plateau sur une seule ligne */
+  .toolbar3d { top: 54px; flex-wrap: nowrap; gap: 8px; padding: 4px; }
+  .toolbar3d select { flex: 1; min-width: 0; }
+  .toolbar3d .check { display: none; }
+  .toolbar3d .status3d { font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+  .attribution3d { font-size: 0.6rem; left: 10px; right: 10px; text-align: right; }
+
+  /* Partie en cours (entraînement) : seulement le plateau et l'encart */
+  #app.in-game #sidebar,
+  #app.in-game .top-bar,
+  #app.in-game .toolbar3d:not(:has(.is-error)), /* sauf pour signaler une erreur de chargement */
+  #app.in-game .attribution3d { display: none; }
+  /* Le plateau occupe la partie libre, au-dessus de l'encart, et s'y centre.
+     Encart réduit : le plateau reprend tout l'écran. */
+  #app.in-game:not(:has(.training.is-minimized)) #scene3d { bottom: 42%; }
 }
 
 .sidebar-header h1 { margin: 0; font-size: 1.25rem; }
@@ -402,6 +444,18 @@ html, body {
 
 /* Petit écran : les encarts d'entraînement passent en bas, le plateau reste visible en haut */
 @media (max-width: 700px) {
-  .training, .word-game { top: auto; bottom: 10px; left: 10px; right: 10px; width: auto; max-height: 58%; }
-  .wg-list { font-size: 1rem; line-height: 1.55; }
+  .training, .word-game {
+    top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 42%;
+    padding: 8px 10px;
+  }
+  .training-head { margin-bottom: 4px; }
+  .training-head strong { font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .training-body { gap: 6px; }
+  .training-word { font-size: 1.3rem; }
+  .word-game .hint { font-size: 0.78rem; }
+  .wg-list { font-size: 0.95rem; line-height: 1.4; padding-left: 1.9em; }
+  .wg-list.wg-columns { column-gap: 1.6em; }
+  .wg-recall li { min-height: 30px; padding: 0 6px; }
+  .wg-hidden { padding: 4px 0; }
+  .wg-judge .btn { min-width: 38px; padding-top: 3px; padding-bottom: 3px; }
 }
