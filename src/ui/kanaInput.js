@@ -88,6 +88,20 @@ export function attachKanaInput({ textarea, toggle, readingBox, list, onValue })
     suggest();
   });
 
+  // Sur téléphone (Android), le clavier envoie les lettres « en composition » :
+  // isComposing reste vrai jusqu'à la fin du mot. On convertit donc aussi à la
+  // fin de la composition. (Avec le clavier japonais du téléphone, le texte
+  // arrive déjà en kana ou en kanji : il n'y a rien à convertir.)
+  textarea.addEventListener('compositionend', () => {
+    if (!enabled) return;
+    // Le navigateur termine sa propre mise à jour du texte juste après
+    // cet événement : on passe après lui.
+    setTimeout(() => {
+      if (convertBeforeCaret(true)) onValue();
+      suggest();
+    }, 0);
+  });
+
   /** Convertit les lettres latines juste avant le curseur. */
   function convertBeforeCaret(typing) {
     const caret = textarea.selectionStart;

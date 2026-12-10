@@ -51,3 +51,19 @@ export function findQuarterAt(quarters, lng, lat) {
     ) ?? null
   );
 }
+
+export const arrLabel = (n) => (n === 1 ? '1er arrondissement' : `${n}e arrondissement`);
+
+/** Remplit une liste déroulante de quartiers, avec un groupe (<optgroup>) par arrondissement. */
+export function fillQuarterSelect(select, quarters) {
+  const groups = new Map();
+  for (const q of quarters) {
+    if (!groups.has(q.arrondissement)) {
+      const group = document.createElement('optgroup');
+      group.label = arrLabel(q.arrondissement);
+      groups.set(q.arrondissement, group);
+    }
+    groups.get(q.arrondissement).append(new Option(q.name, String(q.code)));
+  }
+  select.replaceChildren(...groups.values());
+}

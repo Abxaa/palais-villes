@@ -370,3 +370,38 @@ html, body {
 .training-ok { color: var(--green-4); border-color: var(--green-4); }
 .training-miss { color: var(--danger); border-color: var(--danger); }
 .btn-quiet { border-color: transparent; background: none; color: var(--muted); }
+
+/* Entraînement « liste de mots » : réglages dans le panneau, encart sur le plateau */
+.word-game-setup { display: flex; flex-direction: column; gap: 8px; }
+.wg-settings { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.word-game { display: flex; flex-direction: column; max-height: calc(100% - 70px); width: min(400px, calc(100% - 20px)); }
+.word-game .training-body { overflow-y: auto; min-height: 0; }
+.word-game.is-minimized .training-head { margin-bottom: 0; }
+.wg-tools { display: flex; align-items: center; gap: 2px; }
+.wg-clock { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--accent-text); margin-right: 6px; white-space: nowrap; }
+.wg-timeout { font-weight: 700; color: var(--danger); }
+.wg-list { margin: 0; padding-left: 2.2em; font-size: 1.05rem; line-height: 1.7; }
+.wg-list.wg-columns { columns: 2; column-gap: 2.4em; }
+.wg-list li { break-inside: avoid; }
+.wg-list li::marker { color: var(--muted); font-size: 0.85em; }
+.wg-recall { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.wg-recall li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 2px 8px; border-radius: 6px; background: var(--bg-soft, #f4f4f2); }
+.wg-recall li.is-ok { background: var(--accent-soft); }
+.wg-recall li.is-miss { background: #fbe9e9; }
+.wg-hidden { all: unset; box-sizing: border-box; flex: 1; padding: 6px 0; cursor: pointer; color: var(--muted); letter-spacing: 0.08em; }
+.wg-hidden:hover, .wg-hidden:focus-visible { color: var(--accent-text); }
+.wg-word { font-weight: 600; }
+.wg-judge { display: flex; gap: 4px; }
+.wg-judge .btn { min-width: 34px; justify-content: center; }
+.wg-judge .is-on { color: #fff; }
+.wg-judge .training-ok.is-on { background: var(--green-4); }
+.wg-judge .training-miss.is-on { background: var(--danger); }
+.wg-mark { font-weight: 700; }
+.wg-recall li.is-ok .wg-mark { color: var(--green-4); }
+.wg-recall li.is-miss .wg-mark { color: var(--danger); }
+
+/* Petit écran : les encarts d'entraînement passent en bas, le plateau reste visible en haut */
+@media (max-width: 700px) {
+  .training, .word-game { top: auto; bottom: 10px; left: 10px; right: 10px; width: auto; max-height: 58%; }
+  .wg-list { font-size: 1rem; line-height: 1.55; }
+}

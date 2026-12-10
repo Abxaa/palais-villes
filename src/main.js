@@ -17,6 +17,18 @@ import { createAutosave } from './storage/autosave.js';
 import { exportPalace, parsePalaceFile, ImportError } from './storage/exportImport.js';
 import { describeLocation } from './utils/geocode.js';
 import { loadQuarters, findQuarterAt } from './city3d/quarters.js';
+import { createWordGame } from './game/wordGame.js';
+
+// --- Hors ligne ----------------------------------------------------------------------
+//
+// Le service worker (src/sw/sw.js) garde une copie de l'appli pour qu'elle
+// s'ouvre sans connexion. Seulement dans la version publiée : en
+// développement, il servirait d'anciennes copies des fichiers modifiés.
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch((err) => {
+    console.warn('Mode hors ligne indisponible :', err);
+  });
+}
 
 // « Mode ajout » : un état d'interface temporaire, pas une donnée du palais.
 // Il reste donc ici plutôt que dans le store.
@@ -243,6 +255,30 @@ function onTrainingChange(active) {
     setSidebarCollapsed(sidebarWasCollapsed, { remember: false });
   }
 }
+
+// --- Entraînement « liste de mots » ------------------------------------------------
+//
+// Le plateau du secteur choisi s'ouvre, vide (vos lieux sont masqués), et le
+// panneau de gauche se replie pour laisser toute la place au quartier.
+
+const wordGame = createWordGame({
+  setup: document.getElementById('word-game-setup'),
+  box: document.getElementById('word-game'),
+  async onStart(quarter) {
+    if (addMode) setAddMode(false);
+    player.stop();
+    store.selectPlace(null);
+    cityView?.stopTraining();
+    sidebarWasCollapsed = appEl.classList.contains('sidebar-collapsed');
+    setSidebarCollapsed(true, { remember: false });
+    await setView('3d', { quarterCode: quarter.code });
+    cityView?.setPlacesHidden(true);
+  },
+  onExit() {
+    cityView?.setPlacesHidden(false);
+    setSidebarCollapsed(sidebarWasCollapsed, { remember: false });
+  },
+});
 
 // --- Bascule entre carte 2D et plateau 3D -------------------------------------
 //

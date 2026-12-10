@@ -11,7 +11,7 @@
 // exportés.
 
 import { Vector3 } from 'three';
-import { loadQuarters, findQuarterAt } from './quarters.js';
+import { loadQuarters, findQuarterAt, fillQuarterSelect, arrLabel } from './quarters.js';
 import { loadQuarterBuildings } from './buildingsLoader.js';
 import { loadContext } from './contextLoader.js';
 import { buildBoard } from './board.js';
@@ -29,7 +29,6 @@ import { ORIGIN, toLocal, toLngLat } from './projection.js';
 import { pointInRing } from '../utils/geo.js';
 
 const fmt = (n) => n.toLocaleString('fr-FR');
-const arrLabel = (n) => (n === 1 ? '1er arrondissement' : `${n}e arrondissement`);
 
 // Point de vue d'une étape du parcours : en retrait et en hauteur, dans
 // l'axe d'arrivée depuis l'étape précédente, comme penché sur la table.
@@ -87,8 +86,10 @@ export async function createCityView(root, handlers) {
   let shownBuildings = null; // bâtiments du quartier affiché
   let places = [];
   let highlightKey = null;
+  let placesHidden = false; // plateau vide (entraînement « liste de mots »)
   /** Le lieu est-il visible sur le plateau ? (pendant l'entraînement : seulement s'il est dévoilé) */
   function isShown(place) {
+    if (placesHidden) return false;
     if (!currentQuarter || !pointInRing([place.lng, place.lat], currentQuarter.ring)) return false;
     return !training.isActive() || training.revealedIds().has(place.id);
   }
@@ -140,7 +141,7 @@ export async function createCityView(root, handlers) {
   }
 
   trainBtn.addEventListener('click', () => {
-    if (training.isActive()) return;
+    if (training.isActive() || placesHidden) return;
     if (!currentQuarter || !shownBuildings) return;
     const inQuarter = places.filter((p) => pointInRing([p.lng, p.lat], currentQuarter.ring));
     if (inQuarter.length === 0) {
@@ -193,7 +194,7 @@ export async function createCityView(root, handlers) {
   }
 
   const quarters = await loadQuarters();
-  fillSelect(select, quarters);
+  fillQuarterSelect(select, quarters);
   /** Données déjà téléchargées { buildings, context }, par code de quartier (en mémoire seulement). */
   const cache = new Map();
   let controller = null;     // pour annuler un chargement en cours
@@ -374,21 +375,13 @@ export async function createCityView(root, handlers) {
     focusPlace,
     setAddMode,
     stopTraining: () => training.stop(),
+    /** Plateau vide : masque tous les lieux (panneaux et bâtiments colorés). */
+    setPlacesHidden(hidden) {
+      placesHidden = hidden;
+      if (hidden) training.stop();
+      updateBoard();
+    },
     isTraining: () => training.isActive(),
     renderPlaces,
   };
-}
-
-/** Remplit la liste déroulante, avec un groupe (<optgroup>) par arrondissement. */
-function fillSelect(select, quarters) {
-  const groups = new Map();
-  for (const q of quarters) {
-    if (!groups.has(q.arrondissement)) {
-      const group = document.createElement('optgroup');
-      group.label = arrLabel(q.arrondissement);
-      groups.set(q.arrondissement, group);
-    }
-    groups.get(q.arrondissement).append(new Option(q.name, String(q.code)));
-  }
-  select.replaceChildren(...groups.values());
 }

@@ -138,3 +138,34 @@ est replié pendant la partie, car la liste et la section Endroit donneraient le
 
 Le bouton ◀ / ▶ (en haut à gauche) plie le panneau : la carte ou le plateau passent en pleine largeur.
 Le choix est retenu dans le navigateur (localStorage).
+
+## Application sur téléphone (PWA) et hors ligne
+
+- `public/manifest.webmanifest` + `public/icons/` : nom, icône (torii vert) et
+  couleurs utilisés quand on « installe » l'appli sur l'écran d'accueil.
+- `src/sw/sw.js` : le service worker (modèle). Au build, le plugin de
+  `vite.config.js` y écrit la liste des fichiers de l'appli et le dépose dans
+  `dist/sw.js`. Il est enregistré dans `src/main.js` (version publiée seulement).
+  - fichiers de l'appli, dictionnaire, quartiers : copiés dès la 1re visite ;
+  - fond de carte : les zones déjà vues restent disponibles hors ligne ;
+  - données des plateaux (IGN) : les quartiers déjà ouverts en ligne
+    s'ouvrent hors ligne ;
+  - adresses automatiques : nécessitent une connexion.
+- `.github/workflows/deploy.yml` : à chaque `git push` sur `main`, GitHub
+  construit l'appli et la publie sur GitHub Pages
+  (`https://<compte>.github.io/palais-villes/`).
+- `vite.config.js` : `base` vaut `/palais-villes/` pour le build et le preview,
+  `/` pour `npm run dev`.
+
+## Entraînement « liste de mots »
+
+- `src/game/wordGame.js` : réglages (panneau de gauche : nombre de mots,
+  temps limite, secteur) et partie (encart `#word-game` sur le plateau).
+  Étapes : mémoriser → vérifier (dévoiler chaque mot, ✓ / ✗) → score.
+- `src/game/words.js` : ~2250 objets concrets en français, généré par
+  `python scripts/build-words.py` à partir de `scripts/mots.txt` (une catégorie
+  par ligne « # », mots séparés par des virgules). Chargé seulement au premier
+  lancement d'une partie.
+- Plateau vide : `cityView.setPlacesHidden(true)` masque tous les lieux.
+- `quarters.js` exporte `fillQuarterSelect` (listes de quartiers groupées par
+  arrondissement), utilisé par le plateau et par les réglages du jeu.
