@@ -172,15 +172,38 @@ html, body {
   border-radius: var(--radius);
   pointer-events: none;
 }
-@media (max-width: 700px) {
+@media (max-width: 700px), (max-height: 500px) {
   .help3d { display: none; } /* au doigt : 1 doigt = déplacer, 2 doigts = pivoter/zoomer */
 }
 
 /* Poignée du panneau : seulement sur téléphone (voir plus bas) */
 .sheet-handle { display: none; }
 
-/* Sur petit écran : la carte en haut, le panneau en dessous */
-@media (max-width: 700px) {
+/* Téléphone, quel que soit le sens de l'écran.
+   En paysage, un téléphone fait plus de 700 px de large mais moins de 500 px
+   de haut : c'est la hauteur qui le distingue d'un ordinateur. */
+@media (max-width: 700px), (max-height: 500px) {
+  /* Barre d'outils du plateau sur une seule ligne */
+  .toolbar3d { top: 54px; flex-wrap: nowrap; gap: 8px; padding: 4px; }
+  .toolbar3d select { flex: 1; min-width: 0; }
+  .toolbar3d .check { display: none; }
+  .toolbar3d .status3d { font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+  .attribution3d { font-size: 0.6rem; left: 10px; right: 10px; text-align: right; }
+
+  /* Partie en cours (entraînement) : seulement le plateau et l'encart */
+  #app.in-game #sidebar,
+  #app.in-game .top-bar,
+  #app.in-game .toolbar3d:not(:has(.is-error)), /* sauf pour signaler une erreur de chargement */
+  #app.in-game .attribution3d { display: none !important; }
+}
+
+/* Téléphone en paysage : le panneau reste à gauche, un peu plus étroit */
+@media (max-height: 500px) and (orientation: landscape) {
+  #sidebar { width: 280px; padding: 12px; gap: 10px; }
+}
+
+/* Téléphone en portrait : la carte en haut, le panneau en dessous */
+@media (max-width: 700px) and (orientation: portrait) {
   #app { flex-direction: column-reverse; }
   #sidebar {
     width: 100%; height: 50%; padding-top: 0; border-right: none; border-top: 1px solid var(--border);
@@ -207,19 +230,7 @@ html, body {
   /* La poignée remplace le bouton ◀ du haut */
   .sidebar-toggle { display: none; }
 
-  /* Barre d'outils du plateau sur une seule ligne */
-  .toolbar3d { top: 54px; flex-wrap: nowrap; gap: 8px; padding: 4px; }
-  .toolbar3d select { flex: 1; min-width: 0; }
-  .toolbar3d .check { display: none; }
-  .toolbar3d .status3d { font-size: 0.72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
-  .attribution3d { font-size: 0.6rem; left: 10px; right: 10px; text-align: right; }
-
-  /* Partie en cours (entraînement) : seulement le plateau et l'encart */
-  #app.in-game #sidebar,
-  #app.in-game .top-bar,
-  #app.in-game .toolbar3d:not(:has(.is-error)), /* sauf pour signaler une erreur de chargement */
-  #app.in-game .attribution3d { display: none; }
-  /* Le plateau occupe la partie libre, au-dessus de l'encart, et s'y centre.
+  /* Partie en cours : le plateau occupe la partie libre, au-dessus de l'encart, et s'y centre.
      Encart réduit : le plateau reprend tout l'écran. */
   #app.in-game:not(:has(.training.is-minimized)) #scene3d { bottom: 42%; }
 }
@@ -442,12 +453,9 @@ html, body {
 .wg-recall li.is-ok .wg-mark { color: var(--green-4); }
 .wg-recall li.is-miss .wg-mark { color: var(--danger); }
 
-/* Petit écran : les encarts d'entraînement passent en bas, le plateau reste visible en haut */
-@media (max-width: 700px) {
-  .training, .word-game {
-    top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 42%;
-    padding: 8px 10px;
-  }
+/* Téléphone : encarts d'entraînement plus compacts */
+@media (max-width: 700px), (max-height: 500px) {
+  .training, .word-game { padding: 8px 10px; }
   .training-head { margin-bottom: 4px; }
   .training-head strong { font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .training-body { gap: 6px; }
@@ -458,4 +466,19 @@ html, body {
   .wg-recall li { min-height: 30px; padding: 0 6px; }
   .wg-hidden { padding: 4px 0; }
   .wg-judge .btn { min-width: 38px; padding-top: 3px; padding-bottom: 3px; }
+}
+
+/* Portrait : l'encart en bas, le plateau visible au-dessus */
+@media (max-width: 700px) and (orientation: portrait) {
+  .training, .word-game { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 42%; }
+}
+
+/* Paysage : l'encart à droite sur toute la hauteur, le plateau à gauche.
+   Encart réduit : il ne reste que sa barre, en haut à droite, et le plateau
+   reprend tout l'écran. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .training, .word-game { top: 8px; right: 8px; left: auto; width: 44%; max-height: calc(100% - 16px); }
+  .word-game.is-minimized { width: min(360px, 44%); }
+  #app.in-game:not(:has(.training.is-minimized)) #scene3d { right: calc(44% + 8px); }
+  .wg-list { line-height: 1.35; }
 }
