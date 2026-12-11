@@ -56,7 +56,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
 
   if (request.mode === 'navigate') {
-    event.respondWith(networkFirst(request, PRECACHE, './'));
+    // no-cache : on redemande toujours la page au serveur (GitHub Pages autorise
+    // sinon le navigateur à resservir une copie vieille de 10 minutes).
+    event.respondWith(networkFirst(request, PRECACHE, './', { cache: 'no-cache' }));
   } else if (url.origin === self.location.origin) {
     event.respondWith(cacheFirst(request, PRECACHE));
   } else if (url.hostname === 'tiles.openfreemap.org') {
@@ -75,9 +77,9 @@ async function cacheFirst(request, cacheName) {
   return response;
 }
 
-async function networkFirst(request, cacheName, fallbackUrl) {
+async function networkFirst(request, cacheName, fallbackUrl, options) {
   try {
-    const response = await fetch(request);
+    const response = await fetch(request, options);
     if (response.ok) (await caches.open(cacheName)).put(fallbackUrl ?? request, response.clone());
     return response;
   } catch (err) {

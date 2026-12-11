@@ -36,7 +36,7 @@ const ROUTE_DISTANCE = 260; // m en arrière du lieu
 const ROUTE_HEIGHT = 260;   // m au-dessus du plateau
 
 const HELP = {
-  view: 'Glisser : se déplacer · Clic droit : pivoter · Molette : zoom',
+  view: 'Glisser : se déplacer · Clic droit ou Ctrl + glisser : pivoter · Molette : zoom · ↺ ↻ : tourner',
   add: 'Cliquez sur le plateau pour y poser le lieu · Échap : annuler',
 };
 

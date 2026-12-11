@@ -161,11 +161,39 @@ html, body {
 }
 .help3d { padding: 2px 6px; border-radius: var(--radius); }
 .attribution3d { right: 10px; bottom: 8px; }
+/* Boutons pour tourner le plateau 3D (scene3d.js) : ↺ boussole ↻ */
+.turn-controls {
+  position: absolute;
+  right: 10px;
+  bottom: 30px;
+  display: flex;
+  background: #fff;
+  border-radius: 4px;
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 0.1);
+  overflow: hidden;
+}
+.turn-controls button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  font-size: 1.1rem;
+  line-height: 1;
+  color: var(--text);
+  background: none;
+  border: none;
+  cursor: pointer;
+  touch-action: manipulation; /* pas de zoom de la page sur un double appui */
+}
+.turn-controls button + button { border-left: 1px solid #ddd; }
+.turn-controls button:hover { background: rgb(0 0 0 / 0.05); }
+.turn-needle { display: inline-block; font-size: 0.8rem; color: #c33; }
+.map-turn button { font-size: 1.05rem; line-height: 1; touch-action: manipulation; }
+
 /* Compteur d'images par seconde (adresse terminée par ?fps) */
 .fps-meter {
   position: absolute;
   right: 10px;
-  bottom: 30px;
+  bottom: 84px;
   padding: 2px 6px;
   font: 0.75rem ui-monospace, monospace;
   background: rgb(255 255 255 / 0.85);
@@ -174,6 +202,10 @@ html, body {
 }
 @media (max-width: 700px), (max-height: 500px) {
   .help3d { display: none; } /* au doigt : 1 doigt = déplacer, 2 doigts = pivoter/zoomer */
+  /* Au doigt : des boutons plus grands */
+  .turn-controls button { width: 42px; height: 42px; font-size: 1.3rem; }
+  .map-turn button { width: 38px; height: 38px; }
+  .maplibregl-ctrl-group button { width: 38px; height: 38px; }
 }
 
 /* Poignée du panneau : seulement sur téléphone (voir plus bas) */
@@ -481,4 +513,23 @@ html, body {
   .word-game.is-minimized { width: min(360px, 44%); }
   #app.in-game:not(:has(.training.is-minimized)) #scene3d { right: calc(44% + 8px); }
   .wg-list { line-height: 1.35; }
+}
+
+/* Bandeau « Nouvelle version » (main.js) */
+.update-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 24px);
+  padding: 8px 10px 8px 14px;
+  font-size: 0.9rem;
+  background: var(--panel, #fff);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.15);
 }

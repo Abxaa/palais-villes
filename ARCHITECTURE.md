@@ -169,3 +169,16 @@ Le choix est retenu dans le navigateur (localStorage).
 - Plateau vide : `cityView.setPlacesHidden(true)` masque tous les lieux.
 - `quarters.js` exporte `fillQuarterSelect` (listes de quartiers groupées par
   arrondissement), utilisé par le plateau et par les réglages du jeu.
+
+## Tourner la vue
+
+- Carte 2D : boutons ↺ ↻ (45° par appui) sous le zoom ; la boussole remet le nord en haut.
+- Plateau 3D (`scene3d.js`) : boutons ↺ · nord · ↻ en bas à droite (l'aiguille rouge
+  montre le nord), rotation à deux doigts qui tournent l'un autour de l'autre (seuil de 7°
+  pour ne pas tourner en zoomant), clic droit ou Ctrl + glisser à la souris.
+
+## Mises à jour de l'appli installée
+
+Rien à désinstaller : à l'ouverture, et à chaque retour au premier plan, le navigateur
+cherche un nouveau `sw.js`. S'il en trouve un, la nouvelle version s'installe et un bandeau
+« Nouvelle version disponible — Recharger » apparaît (`main.js`).

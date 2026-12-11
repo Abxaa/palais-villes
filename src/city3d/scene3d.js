@@ -65,7 +65,9 @@ export function createScene3D(container) {
   // Champ de vision 45° : moins de déformation sur les bords, plus « maquette ».
   const camera = new PerspectiveCamera(45, 1, 5, 50000);
 
-  // MapControls : glisser = se déplacer, clic droit = pivoter, molette = zoom.
+  // MapControls : glisser = se déplacer, clic droit (ou Ctrl + glisser) = pivoter,
+  // molette = zoom. Au doigt : un doigt = se déplacer, deux doigts = zoomer et
+  // pivoter (voir aussi « Tourner le plateau » plus bas).
   const controls = new MapControls(camera, renderer.domElement);
   controls.enableDamping = true;   // mouvement amorti, plus doux
   // L'amortissement fait « glisser » la vue après le relâchement du bouton.
@@ -287,14 +289,121 @@ export function createScene3D(container) {
     animation = null;
   });
 
+  // --- Tourner le plateau -------------------------------------------------------
+  //
+  // Angle de la caméra autour du point regardé, vu de dessus : 0 quand on
+  // regarde vers le nord (caméra au sud), positif quand le plateau a tourné
+  // dans le sens des aiguilles d'une montre.
+  const UP = new Vector3(0, 1, 0);
+  function heading() {
+    const offset = camera.position.clone().sub(controls.target);
+    return Math.atan2(offset.x, offset.z);
+  }
+
+  /** Tourne la vue (sens des aiguilles d'une montre si angle > 0), immédiatement. */
+  function turn(angle) {
+    const offset = camera.position.clone().sub(controls.target).applyAxisAngle(UP, angle);
+    camera.position.copy(controls.target).add(offset);
+    animation = null;
+    invalidate();
+  }
+
+  /** Même chose, en douceur (boutons ↺ ↻ et « nord »). */
+  function rotateBy(angle) {
+    if (Math.abs(angle) < 1e-3) return;
+    animation = {
+      start: performance.now(),
+      duration: 350 + Math.abs(angle) * 300,
+      orbit: angle,
+      fromOffset: camera.position.clone().sub(controls.target),
+    };
+    invalidate();
+  }
+
+  // Au doigt, MapControls fait pivoter quand on fait glisser deux doigts
+  // ensemble (vers le haut ou le bas : incliner ; sur le côté : tourner).
+  // Le geste naturel sur un téléphone, faire tourner deux doigts l'un autour
+  // de l'autre, n'existe pas : on l'ajoute ici. Petit seuil (7°) pour qu'un
+  // simple zoom à deux doigts ne fasse pas tourner la vue par accident.
+  const touches = new Map(); // pointerId → { x, y }
+  let twist = null;          // { angle, total, active }
+  const TWIST_THRESHOLD = (7 * Math.PI) / 180;
+  const touchAngle = () => {
+    const [a, b] = [...touches.values()];
+    return Math.atan2(b.y - a.y, b.x - a.x);
+  };
+  const el = renderer.domElement;
+  el.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    twist = touches.size === 2 ? { angle: touchAngle(), total: 0, active: false } : null;
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!touches.has(e.pointerId)) return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (!twist || touches.size !== 2) return;
+    const angle = touchAngle();
+    // Écart ramené entre -180° et 180° (passage de -179° à 179°, par exemple)
+    let delta = angle - twist.angle;
+    delta = Math.atan2(Math.sin(delta), Math.cos(delta));
+    twist.angle = angle;
+    if (!twist.active) {
+      twist.total += delta;
+      if (Math.abs(twist.total) < TWIST_THRESHOLD) return;
+      twist.active = true;
+      delta = twist.total;
+    }
+    turn(delta);
+  });
+  const release = (e) => {
+    touches.delete(e.pointerId);
+    twist = null;
+  };
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointercancel', release);
+
+  // Boutons ↺ N ↻, en bas à droite. L'aiguille de la boussole montre le nord.
+  const turnBox = document.createElement('div');
+  turnBox.className = 'turn-controls';
+  const makeButton = (label, title, onClick) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.innerHTML = label;
+    b.addEventListener('click', onClick);
+    turnBox.append(b);
+    return b;
+  };
+  const STEP = Math.PI / 4; // 45° par clic
+  makeButton('↺', 'Tourner à gauche', () => rotateBy(-STEP));
+  const north = makeButton('<span class="turn-needle">▲</span>', 'Remettre le nord en haut', () => {
+    rotateBy(-heading());
+  });
+  makeButton('↻', 'Tourner à droite', () => rotateBy(STEP));
+  container.append(turnBox);
+  const needle = north.firstElementChild;
+  let lastHeading = null;
+  function updateNeedle() {
+    const h = heading();
+    if (h === lastHeading) return;
+    lastHeading = h;
+    needle.style.transform = `rotate(${h}rad)`;
+  }
+
   const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
   function stepAnimation(now) {
     if (!animation) return;
     const t = Math.min(1, (now - animation.start) / animation.duration);
     const e = easeInOut(t);
-    controls.target.lerpVectors(animation.fromTarget, animation.toTarget, e);
-    camera.position.lerpVectors(animation.fromPos, animation.toPos, e);
+    if (animation.orbit) {
+      // Rotation : la caméra tourne autour du point regardé, sans s'en rapprocher.
+      camera.position.copy(controls.target).add(animation.fromOffset.clone().applyAxisAngle(UP, animation.orbit * e));
+    } else {
+      controls.target.lerpVectors(animation.fromTarget, animation.toTarget, e);
+      camera.position.lerpVectors(animation.fromPos, animation.toPos, e);
+    }
     if (t === 1) animation = null;
   }
 
@@ -336,6 +445,7 @@ export function createScene3D(container) {
         needsRender = false;
         updateDetails();
         orientLabels();
+        updateNeedle();
         for (const fn of frameCallbacks) fn();
         renderer.render(scene, camera);
       }
@@ -359,6 +469,6 @@ export function createScene3D(container) {
     scene, camera, domElement: renderer.domElement,
     // Netteté maximale des textures vues de biais (au plus 8 : au-delà, rien ne se voit)
     maxAnisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
-    setCity, setHighlights, setLayer, setHiddenLines, focusOn, flyTo, frameBoard, pickGround, onFrame, start, stop, invalidate,
+    setCity, setHighlights, rotateBy, setLayer, setHiddenLines, focusOn, flyTo, frameBoard, pickGround, onFrame, start, stop, invalidate,
   };
 }

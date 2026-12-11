@@ -37,7 +37,12 @@ export function createMapView(container, handlers) {
     center: PARIS.center,
     zoom: PARIS.zoom,
   });
+  // Zoom + boussole (un clic sur la boussole remet le nord en haut).
   map.addControl(new maplibregl.NavigationControl(), 'top-right');
+  // Tourner la carte. Au doigt, on peut aussi faire tourner deux doigts l'un
+  // autour de l'autre, mais le geste est délicat sur un petit écran : ces
+  // boutons tournent de 45° à chaque appui.
+  map.addControl(rotateControl(), 'top-right');
   map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
 
   let addMode = false;
@@ -218,4 +223,30 @@ export function createMapView(container, handlers) {
   const resize = () => map.resize();
 
   return { map, render, setAddMode, flyTo, fitPlaces, getCenter, resize };
+}
+
+/** Boutons ↺ ↻ pour tourner la carte, au style des boutons de MapLibre. */
+function rotateControl() {
+  let box = null;
+  return {
+    onAdd(map) {
+      box = document.createElement('div');
+      box.className = 'maplibregl-ctrl maplibregl-ctrl-group map-turn';
+      for (const [label, title, step] of [['↺', 'Tourner à gauche', -45], ['↻', 'Tourner à droite', 45]]) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.title = title;
+        b.setAttribute('aria-label', title);
+        b.textContent = label;
+        // Le « bearing » est l'angle du nord : l'augmenter fait tourner la carte
+        // dans le sens inverse des aiguilles d'une montre, d'où le signe moins.
+        b.addEventListener('click', () => map.easeTo({ bearing: map.getBearing() - step, duration: 400 }));
+        box.append(b);
+      }
+      return box;
+    },
+    onRemove() {
+      box.remove();
+    },
+  };
 }

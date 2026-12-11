@@ -24,10 +24,48 @@ import { createWordGame } from './game/wordGame.js';
 // Le service worker (src/sw/sw.js) garde une copie de l'appli pour qu'elle
 // s'ouvre sans connexion. Seulement dans la version publiée : en
 // développement, il servirait d'anciennes copies des fichiers modifiés.
+//
+// Mises à jour : à chaque ouverture (et quand on revient sur l'appli), le
+// navigateur vérifie s'il existe un nouveau sw.js. Si oui, il l'installe, et
+// la nouvelle version remplace l'ancienne. La page déjà ouverte tourne encore
+// avec l'ancien code : un bandeau propose alors de recharger.
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch((err) => {
-    console.warn('Mode hors ligne indisponible :', err);
+  const hadController = Boolean(navigator.serviceWorker.controller); // faux à la toute 1re visite
+  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`)
+    .then((registration) => {
+      // Une appli installée reste souvent ouverte en arrière-plan pendant des
+      // jours : on vérifie aussi à chaque retour au premier plan.
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') registration.update().catch(() => {});
+      });
+    })
+    .catch((err) => {
+      console.warn('Mode hors ligne indisponible :', err);
+    });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController) showUpdateBanner();
   });
+}
+
+function showUpdateBanner() {
+  if (document.querySelector('.update-banner')) return;
+  const banner = document.createElement('div');
+  banner.className = 'update-banner';
+  banner.setAttribute('role', 'status');
+  const text = document.createElement('span');
+  text.textContent = 'Nouvelle version disponible.';
+  const reload = document.createElement('button');
+  reload.type = 'button';
+  reload.className = 'btn btn-primary btn-small';
+  reload.textContent = 'Recharger';
+  reload.addEventListener('click', () => location.reload());
+  const later = document.createElement('button');
+  later.type = 'button';
+  later.className = 'btn btn-small';
+  later.textContent = 'Plus tard';
+  later.addEventListener('click', () => banner.remove());
+  banner.append(text, reload, later);
+  document.body.append(banner);
 }
 
 // « Mode ajout » : un état d'interface temporaire, pas une donnée du palais.
