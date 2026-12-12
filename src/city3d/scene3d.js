@@ -17,8 +17,8 @@
 //   - résolution adaptative (quality.js).
 
 import {
-  Color, Fog, Group, LineBasicMaterial, LineSegments, Mesh, PerspectiveCamera, Plane, Raycaster,
-  Scene, Vector2, Vector3, WebGLRenderer,
+  Color, DirectionalLight, DoubleSide, Fog, Group, LineBasicMaterial, LineSegments, Mesh, PCFShadowMap, PerspectiveCamera, Plane,
+  Raycaster, Scene, ShadowMaterial, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { disposeLabels, orientLabel } from './ground.js';
@@ -31,6 +31,22 @@ const DETAIL = {
   trees: 1600,
   labels: 1300,
 };
+
+// Deux niveaux de qualité (voir setQuality) :
+//   normal : pour un ordinateur à puce graphique intégrée ;
+//   high   : ombres portées des bâtiments, image plus nette, détails visibles
+//            de plus loin. Par défaut sur téléphone, où la puce graphique est
+//            faite pour ça et l'écran très dense.
+const QUALITY = {
+  normal: { shadows: false, maxRatio: 1.5, detail: 1 },
+  high: { shadows: true, maxRatio: 2, detail: 1.8 },
+};
+
+// Le soleil, comme pour l'ombrage des murs (wireframe.js) : au sud-ouest,
+// à 38° au-dessus de l'horizon. Les ombres s'allongent vers le nord-est.
+const SUN_ELEVATION = (38 * Math.PI) / 180;
+const SUN_DIRECTION = new Vector3(-0.6 * Math.cos(SUN_ELEVATION), Math.sin(SUN_ELEVATION), 0.8 * Math.cos(SUN_ELEVATION))
+  .normalize();
 
 // Inclinaison maximale de la caméra : 0 = vue de dessus, 90° = au ras du sol.
 // À 65°, on voit le plateau de biais sans jamais se retrouver dans les rues.
@@ -49,6 +65,22 @@ export function createScene3D(container) {
   const renderer = new WebGLRenderer({ antialias: true, stencil: true, powerPreference: 'high-performance' });
   container.append(renderer.domElement);
   const quality = createQuality(renderer, container);
+
+  // Ombres : le soleil ne bouge pas, les bâtiments non plus. La carte des
+  // ombres (une image vue depuis le soleil) n'est donc calculée qu'une fois par
+  // quartier (autoUpdate = false). Ensuite, chaque image se contente de la lire
+  // sur le sol : presque gratuit.
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  const sun = new DirectionalLight(0xffffff, 1);
+  sun.castShadow = false;
+  sun.shadow.radius = 2; // bord de l'ombre adouci
+  sun.shadow.bias = -0.0005;
+  // Les bâtiments sont en MeshBasicMaterial : la lumière ne change pas leurs
+  // couleurs (l'ombrage est déjà peint dans les sommets). Elle ne sert qu'aux ombres.
+  let shadowOverlay = null; // le dessus du plateau, qui reçoit les ombres
+  let level = QUALITY.normal;
 
   // Rendu à la demande : tout ce qui change l'image appelle invalidate().
   let needsRender = true;
@@ -115,6 +147,19 @@ export function createScene3D(container) {
     }
 
     city.add(board.group, ground.group);
+
+    // Ombres portées : un calque transparent, de la forme du plateau, posé
+    // juste au-dessus du sol. Il n'affiche que l'ombre (ShadowMaterial) et
+    // assombrit donc aussi bien les rues que les jardins ou l'eau.
+    shadowOverlay = new Mesh(board.top.geometry.clone(), new ShadowMaterial({
+      color: 0x1e2a3c, opacity: 0.22, depthWrite: false,
+      side: DoubleSide, // triangles parfois tournés vers le bas (voir board.js)
+    }));
+    shadowOverlay.position.y = 0.05;
+    shadowOverlay.receiveShadow = true;
+    shadowOverlay.renderOrder = -0.5; // après les chaussées, avant les noms de rues
+    city.add(shadowOverlay);
+    placeSun(board.bounds);
     labels = ground.labels;
     trees = ground.trees.map((object) => {
       object.geometry.computeBoundingSphere();
@@ -127,11 +172,52 @@ export function createScene3D(container) {
     const { size } = board;
     // On peut s'approcher jusqu'à voir les rues de près, et reculer jusqu'à
     // voir le plateau entier sur la table.
+    applyQuality();
     controls.minDistance = Math.max(120, size * 0.08);
     controls.maxDistance = size * 2.2;
     scene.fog.near = size * 2;
     scene.fog.far = size * 6;
     frameBoard();
+    invalidate();
+  }
+
+  /** Le soleil et sa « caméra d'ombre » couvrent tout le plateau. */
+  function placeSun(b) {
+    const cx = (b.minX + b.maxX) / 2;
+    const cz = (b.minZ + b.maxZ) / 2;
+    // Demi-diagonale, plus une marge pour les ombres des tours au bord du plateau
+    const r = Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ) / 2 + 150;
+    sun.target.position.set(cx, 0, cz);
+    sun.position.copy(SUN_DIRECTION).multiplyScalar(2 * r).add(sun.target.position);
+    const cam = sun.shadow.camera;
+    cam.left = -r; cam.right = r; cam.top = r; cam.bottom = -r;
+    cam.near = 1; cam.far = 4 * r;
+    cam.updateProjectionMatrix();
+    // Environ un pixel d'ombre pour 50 cm de terrain, sans dépasser ce que la puce accepte
+    const wanted = 2 ** Math.ceil(Math.log2((2 * r) / 0.5));
+    const size = Math.min(4096, renderer.capabilities.maxTextureSize, Math.max(1024, wanted));
+    if (sun.shadow.mapSize.x !== size) {
+      sun.shadow.mapSize.set(size, size);
+      sun.shadow.map?.dispose(); // recréée à la bonne taille au prochain rendu
+      sun.shadow.map = null;
+    }
+    if (!sun.parent) scene.add(sun, sun.target);
+  }
+
+  /**
+   * @param {'normal' | 'high'} name
+   */
+  function setQuality(name) {
+    level = QUALITY[name] ?? QUALITY.normal;
+    quality.setMaxRatio(level.maxRatio);
+    applyQuality();
+  }
+
+  function applyQuality() {
+    sun.castShadow = level.shadows;
+    for (const tile of tiles) tile.faces.castShadow = level.shadows;
+    if (shadowOverlay) shadowOverlay.visible = level.shadows && hiddenLines;
+    renderer.shadowMap.needsUpdate = true; // on recalcule la carte des ombres
     invalidate();
   }
 
@@ -183,6 +269,7 @@ export function createScene3D(container) {
     labels = [];
     tiles = [];
     trees = [];
+    shadowOverlay = null;
     city = null;
   }
 
@@ -211,6 +298,8 @@ export function createScene3D(container) {
 
   function setHiddenLines(on) {
     hiddenLines = on;
+    if (shadowOverlay) shadowOverlay.visible = level.shadows && on;
+    renderer.shadowMap.needsUpdate = true;
     // Sans faces, les lignes d'étage de tous les bâtiments se superposeraient
     // en un fouillis illisible : updateDetails les masque avec elles.
     invalidate();
@@ -222,16 +311,17 @@ export function createScene3D(container) {
   // à chaque tuile (distance au bord de sa sphère englobante).
   function updateDetails() {
     const cam = camera.position;
+    const k = level.detail;
     for (const tile of tiles) {
       const d = cam.distanceTo(tile.center) - tile.radius;
       tile.faces.visible = hiddenLines;
-      tile.floors.visible = hiddenLines && d < DETAIL.floors;
+      tile.floors.visible = hiddenLines && d < DETAIL.floors * k;
     }
     for (const tree of trees) {
-      tree.object.visible = cam.distanceTo(tree.center) - tree.radius < DETAIL.trees;
+      tree.object.visible = cam.distanceTo(tree.center) - tree.radius < DETAIL.trees * k;
     }
     for (const label of labels) {
-      label.visible = cam.distanceTo(label.position) < DETAIL.labels;
+      label.visible = cam.distanceTo(label.position) < DETAIL.labels * k;
     }
   }
 
@@ -469,6 +559,6 @@ export function createScene3D(container) {
     scene, camera, domElement: renderer.domElement,
     // Netteté maximale des textures vues de biais (au plus 8 : au-delà, rien ne se voit)
     maxAnisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
-    setCity, setHighlights, rotateBy, setLayer, setHiddenLines, focusOn, flyTo, frameBoard, pickGround, onFrame, start, stop, invalidate,
+    setCity, setHighlights, rotateBy, setQuality, setLayer, setHiddenLines, focusOn, flyTo, frameBoard, pickGround, onFrame, start, stop, invalidate,
   };
 }

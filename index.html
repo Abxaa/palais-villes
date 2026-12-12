@@ -133,6 +133,10 @@
               <input id="hidden-lines" type="checkbox" checked />
               Masquer les arêtes cachées
             </label>
+            <label class="check" title="Ombres des bâtiments, image plus nette, détails visibles de plus loin. Peut ralentir un ordinateur sans carte graphique.">
+              <input id="high-quality" type="checkbox" />
+              Haute qualité
+            </label>
             <button id="train-btn" class="btn btn-small" type="button"
               title="Retrouver de mémoire où sont vos lieux sur ce plateau">🎯 S'entraîner</button>
             <span id="status3d" class="status3d" role="status"></span>
@@ -142,7 +146,7 @@
           <div id="training" class="training" role="region" aria-label="Entraînement" aria-live="polite" hidden></div>
           <!-- Encart de l'entraînement « liste de mots » (game/wordGame.js) -->
           <div id="word-game" class="training word-game" role="region" aria-label="Liste de mots" hidden></div>
-          <p id="help3d" class="help3d">Glisser : se déplacer · Clic droit ou Ctrl + glisser : pivoter · Molette : zoom · ↺ ↻ : tourner</p>
+          <p id="help3d" class="help3d">Glisser : se déplacer · Clic droit ou Ctrl + glisser : pivoter · Molette : zoom</p>
           <p class="attribution3d">Bâtiments, rues, eau, végétation © IGN – BD TOPO® · Quartiers © Ville de Paris (ODbL)</p>
         </section>
 

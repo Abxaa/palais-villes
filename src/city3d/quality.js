@@ -30,8 +30,9 @@ const REST_DELAY = 250; // ms sans nouvelle image : la vue est arrêtée
  * @param {HTMLElement} container  pour le compteur d'images par seconde
  */
 export function createQuality(renderer, container) {
-  // Écran haute densité : on plafonne à 1,5. Au-delà, le gain est peu visible.
-  const maxRatio = Math.min(window.devicePixelRatio, 1.5);
+  // Écran haute densité : on plafonne à 1,5 en qualité normale (2 en haute
+  // qualité, voir setMaxRatio). Au-delà, le gain est peu visible.
+  let maxRatio = Math.min(window.devicePixelRatio, 1.5);
   let ratio = maxRatio;
   renderer.setPixelRatio(ratio);
 
@@ -52,6 +53,14 @@ export function createQuality(renderer, container) {
   }
 
   return {
+    /** Plafond de résolution (haute qualité : plus net). */
+    setMaxRatio(value) {
+      maxRatio = Math.min(window.devicePixelRatio, value);
+      goodNeeded = 4;
+      setRatio(maxRatio); // on repart du plus net ; si ça rame, tick() redescendra
+      rest = null;
+    },
+
     /**
      * À appeler à chaque tour de boucle.
      * @param {number} now

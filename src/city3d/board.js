@@ -34,7 +34,7 @@ export const STENCIL_REF = 1;
 
 /**
  * @param {Array<{ x: number, z: number }>} outline  contour du quartier, en mètres
- * @returns {{ group: Group, thickness: number, bounds: { minX, maxX, minZ, maxZ }, size: number }}
+ * @returns {{ group: Group, top: Mesh, thickness: number, bounds: { minX, maxX, minZ, maxZ }, size: number }}
  */
 export function buildBoard(outline) {
   const ring = cleanRing(outline);
@@ -49,15 +49,17 @@ export function buildBoard(outline) {
 
   const group = new Group();
   group.name = 'board';
+  const top = boardTop(ring);
   group.add(
-    boardTop(ring),
+    top,
     plinth(ring, thickness),
     outlineLine(ring, 0.3, BOARD_COLORS.edge),
     outlineLine(ring, -thickness, BOARD_COLORS.bottomEdge),
     table(thickness, (minX + maxX) / 2, (minZ + maxZ) / 2, size),
     shadow(ring, thickness, { minX, maxX, minZ, maxZ }),
   );
-  return { group, thickness, bounds: { minX, maxX, minZ, maxZ }, size };
+  // top : sa forme sert aussi aux ombres des bâtiments (scene3d.js)
+  return { group, top, thickness, bounds: { minX, maxX, minZ, maxZ }, size };
 }
 
 /** Dessus du plateau : il colorie le sol et marque le pochoir. */

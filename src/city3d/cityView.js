@@ -36,7 +36,7 @@ const ROUTE_DISTANCE = 260; // m en arrière du lieu
 const ROUTE_HEIGHT = 260;   // m au-dessus du plateau
 
 const HELP = {
-  view: 'Glisser : se déplacer · Clic droit ou Ctrl + glisser : pivoter · Molette : zoom · ↺ ↻ : tourner',
+  view: 'Glisser : se déplacer · Clic droit ou Ctrl + glisser : pivoter · Molette : zoom',
   add: 'Cliquez sur le plateau pour y poser le lieu · Échap : annuler',
 };
 
@@ -54,8 +54,23 @@ export async function createCityView(root, handlers) {
   const status = root.querySelector('#status3d');
   const retryBtn = root.querySelector('#retry3d');
   const help = root.querySelector('#help3d');
+  const highQualityBox = root.querySelector('#high-quality');
 
   const scene3d = createScene3D(root.querySelector('#scene3d'));
+
+  // Qualité : haute par défaut sur téléphone et tablette (écran tactile), où
+  // le plateau est fluide ; normale sur ordinateur. Le choix fait avec la case
+  // « Haute qualité » est retenu dans le navigateur.
+  const QUALITY_KEY = 'palais-quality';
+  const savedQuality = localStorage.getItem(QUALITY_KEY);
+  const touchScreen = matchMedia('(pointer: coarse)').matches;
+  highQualityBox.checked = savedQuality ? savedQuality === 'high' : touchScreen;
+  scene3d.setQuality(highQualityBox.checked ? 'high' : 'normal');
+  highQualityBox.addEventListener('change', () => {
+    const name = highQualityBox.checked ? 'high' : 'normal';
+    localStorage.setItem(QUALITY_KEY, name);
+    scene3d.setQuality(name);
+  });
   let addMode = false;
   let currentQuarter = null; // quartier affiché (ou en cours de chargement)
 

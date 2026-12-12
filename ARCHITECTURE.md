@@ -182,3 +182,15 @@ Le choix est retenu dans le navigateur (localStorage).
 Rien à désinstaller : à l'ouverture, et à chaque retour au premier plan, le navigateur
 cherche un nouveau `sw.js`. S'il en trouve un, la nouvelle version s'installe et un bandeau
 « Nouvelle version disponible — Recharger » apparaît (`main.js`).
+
+## Qualité du plateau 3D
+
+Case « Haute qualité » de la barre du plateau (cochée d'office sur écran tactile,
+choix retenu dans localStorage `palais-quality`). Réglages dans `QUALITY` (scene3d.js) :
+
+- **Ombres portées** des bâtiments sur le sol : un `DirectionalLight` (soleil au sud-ouest,
+  38° de hauteur, comme l'ombrage des murs) et un calque `ShadowMaterial` de la forme du
+  plateau. La carte des ombres n'est calculée qu'au chargement du quartier
+  (`shadowMap.autoUpdate = false`) : à chaque image, on ne fait que la lire.
+- Résolution plafonnée à ×2 au lieu de ×1,5 (la résolution adaptative redescend si ça rame).
+- Lignes d'étage, arbres et noms de rues visibles 1,8 fois plus loin.
