@@ -23,7 +23,9 @@
 const VERSION = '__VERSION__';
 const PRECACHE = `palais-app-${VERSION}`;
 const TILES = 'palais-tiles';
-const DATA = 'palais-data';
+// Le numéro change quand les demandes faites à l'IGN changent (wfs.js) : les
+// anciennes réponses ne servent plus à rien, on les efface (voir « activate »).
+const DATA = 'palais-data-2';
 const MAX_TILES = 4000; // au-delà, on oublie les plus anciennes
 
 /** @type {string[]} chemins relatifs au service worker */
@@ -41,11 +43,10 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   // On efface les caches des versions précédentes de l'appli.
+  const outdated = (k) => (k.startsWith('palais-app-') && k !== PRECACHE) || (k.startsWith('palais-data') && k !== DATA);
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(
-        keys.filter((k) => k.startsWith('palais-app-') && k !== PRECACHE).map((k) => caches.delete(k)),
-      ))
+      .then((keys) => Promise.all(keys.filter(outdated).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

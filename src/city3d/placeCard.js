@@ -1,6 +1,11 @@
-// Dessine la « carte » d'un lieu dans un <canvas> : l'image en haut, une bande
-// avec le numéro et le titre en bas. Ce canvas devient ensuite la texture du
-// panneau 3D.
+// Dessine la « carte » d'un lieu dans un <canvas>. Ce canvas devient ensuite
+// la texture du panneau 3D.
+//
+// Une carte existe en deux versions :
+//   - simple : le numéro et le mot, en gros (et l'image, s'il y en a une).
+//     C'est celle qu'on voit sur le plateau, petite : seul l'essentiel y tient ;
+//   - complète : l'image ou le mot, une bande avec le numéro, le titre et la
+//     rue, puis la traduction. C'est celle du lieu sélectionné, plus grande.
 //
 // Pourquoi passer par un canvas 2D ? WebGL ne sait pas écrire du texte. La
 // méthode la plus simple consiste à dessiner le texte avec l'API Canvas 2D
@@ -11,17 +16,22 @@ const W = 512;              // largeur de la carte, en unités de dessin
 // dessiné avec ctx.scale(SCALE), donc les mesures ci-dessous ne changent pas,
 // mais la texture est deux fois plus fine. De près, le texte reste net.
 const SCALE = 2;
+// Carte simple
+const TAG = 176;            // hauteur de la carte sans image
+const TAG_BAR = 124;        // hauteur de la bande sous l'image
+const TAG_IMAGE_H = 330;    // hauteur maximale de l'image : au-delà, elle est recadrée
+// Carte complète
 const BAR = 88;             // hauteur de la bande de titre
 const NO_IMAGE_H = 200;     // hauteur de la zone colorée (avec le mot en grand) quand il n'y a pas d'image
 const MIN_IMAGE_H = 160;    // une image très large est recadrée…
-const MAX_IMAGE_H = 768;    // …une très haute aussi
+const MAX_IMAGE_H = 640;    // …une très haute aussi
 // Couleurs de la palette verte (voir styles.css) ; back : bande de la traduction
 const COLORS = { accent: '#04773b', bar: '#ffffff', text: '#1f2328', muted: '#6b7280', back: '#03440c' };
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 // Polices japonaises de Windows (Yu Gothic, Meiryo), puis de macOS et Linux
 const FONT_JA = '"Yu Gothic UI", "Yu Gothic", Meiryo, "Hiragino Sans", "Noto Sans JP", sans-serif';
-const JA_LINE = 54;       // hauteur d'une ligne de japonais
-const JA_PADDING = 18;
+const JA_LINE = 62;       // hauteur d'une ligne de japonais
+const JA_PADDING = 14;
 const JA_MAX_LINES = 3;
 
 // Décoder une image coûte cher. On garde le résultat pour chaque Blob, afin de
@@ -40,25 +50,49 @@ function getBitmap(blob) {
 /**
  * @param {{ title: string, notes: string, street?: string | null, image: { blob: Blob } | null }} place
  * @param {number} number  numéro affiché (position dans la liste)
- * @param {{ revealed?: boolean }} options  revealed : afficher aussi la traduction (les notes)
+ * @param {{ revealed?: boolean }} options  revealed : la carte complète, avec la traduction (les notes)
  * @returns {Promise<HTMLCanvasElement>}
  */
 export async function drawPlaceCard(place, number, { revealed = false } = {}) {
   const bitmap = place.image ? await getBitmap(place.image.blob) : null;
-  const imageH = bitmap
-    ? clamp(Math.round((W * bitmap.height) / bitmap.width), MIN_IMAGE_H, MAX_IMAGE_H)
-    : NO_IMAGE_H;
+  return revealed ? drawFull(place, number, bitmap) : drawSimple(place, number, bitmap);
+}
 
+function createCard(height) {
   const canvas = document.createElement('canvas');
   canvas.width = W * SCALE;
-  // Traduction : les premières lignes non vides des notes, sous la bande de titre
-  const jaLines = revealed
-    ? place.notes.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, JA_MAX_LINES)
-    : [];
-  const jaH = jaLines.length > 0 ? jaLines.length * JA_LINE + 2 * JA_PADDING : 0;
-  canvas.height = (imageH + BAR + jaH) * SCALE;
+  canvas.height = height * SCALE;
   const ctx = canvas.getContext('2d');
   ctx.scale(SCALE, SCALE);
+  return { canvas, ctx };
+}
+
+/** Hauteur de l'image, si on lui donne toute la largeur de la carte. */
+const imageHeight = (bitmap, max) => clamp(Math.round((W * bitmap.height) / bitmap.width), MIN_IMAGE_H, max);
+
+/** Carte simple : le numéro et le mot, lisibles de loin. */
+function drawSimple(place, number, bitmap) {
+  const imageH = bitmap ? imageHeight(bitmap, TAG_IMAGE_H) : 0;
+  const barH = bitmap ? TAG_BAR : TAG;
+  const { canvas, ctx } = createCard(imageH + barH);
+  if (bitmap) drawCover(ctx, bitmap, W, imageH);
+
+  // Avec une image, la bande est blanche ; sans image, elle est toute la carte, verte.
+  ctx.fillStyle = bitmap ? COLORS.bar : COLORS.accent;
+  ctx.fillRect(0, imageH, W, barH);
+  drawNumber(ctx, number, barH / 2, imageH + barH / 2, barH * 0.36, bitmap ? COLORS.accent : '#ffffff', bitmap ? '#ffffff' : COLORS.accent);
+  ctx.fillStyle = bitmap ? COLORS.text : '#ffffff';
+  drawWord(ctx, place.title || '(sans titre)', barH - 4, imageH, W - barH - 14, barH, 88);
+  return canvas;
+}
+
+/** Carte complète : image ou mot, bande de titre, traduction. */
+function drawFull(place, number, bitmap) {
+  const imageH = bitmap ? imageHeight(bitmap, MAX_IMAGE_H) : NO_IMAGE_H;
+  // Traduction : les premières lignes non vides des notes, sous la bande de titre
+  const jaLines = place.notes.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, JA_MAX_LINES);
+  const jaH = jaLines.length > 0 ? jaLines.length * JA_LINE + 2 * JA_PADDING : 0;
+  const { canvas, ctx } = createCard(imageH + BAR + jaH);
 
   if (bitmap) {
     drawCover(ctx, bitmap, W, imageH);
@@ -67,42 +101,25 @@ export async function drawPlaceCard(place, number, { revealed = false } = {}) {
     ctx.fillStyle = COLORS.accent;
     ctx.fillRect(0, 0, W, imageH);
     ctx.fillStyle = '#fff';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const word = place.title || String(number);
-    let size = 76; // on réduit la police jusqu'à ce que le mot tienne
-    do {
-      ctx.font = `700 ${size}px ${FONT}`;
-      size -= 4;
-    } while (size > 36 && ctx.measureText(word).width > W - 40);
-    ctx.fillText(fitText(ctx, word, W - 40), W / 2, imageH / 2);
+    drawWord(ctx, place.title || String(number), 20, 0, W - 40, imageH, 92);
   }
 
   // Bande de titre : pastille numérotée et titre
   const barY = imageH;
   ctx.fillStyle = COLORS.bar;
   ctx.fillRect(0, barY, W, BAR);
-
-  ctx.fillStyle = COLORS.accent;
-  ctx.beginPath();
-  ctx.arc(BAR / 2, barY + BAR / 2, 28, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#fff';
-  ctx.font = `700 28px ${FONT}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(String(number), BAR / 2, barY + BAR / 2 + 1);
+  drawNumber(ctx, number, BAR / 2, barY + BAR / 2, 30, COLORS.accent, '#ffffff');
 
   ctx.fillStyle = COLORS.text;
   ctx.font = `600 32px ${FONT}`;
   ctx.textAlign = 'left';
   const maxWidth = W - BAR - 20;
   // Avec une rue connue, le titre remonte pour lui laisser une 2e ligne.
-  const titleY = place.street ? barY + 32 : barY + BAR / 2 + 1;
+  const titleY = place.street ? barY + 30 : barY + BAR / 2 + 1;
   ctx.fillText(fitText(ctx, place.title || '(sans titre)', maxWidth), BAR + 4, titleY);
   if (place.street) {
     ctx.fillStyle = COLORS.muted;
-    ctx.font = `400 22px ${FONT}`;
+    ctx.font = `400 26px ${FONT}`;
     ctx.fillText(fitText(ctx, place.street, maxWidth), BAR + 4, barY + 64);
   }
 
@@ -112,15 +129,59 @@ export async function drawPlaceCard(place, number, { revealed = false } = {}) {
     ctx.fillStyle = COLORS.back;
     ctx.fillRect(0, y0, W, jaH);
     ctx.fillStyle = '#ffffff';
-    ctx.font = `500 40px ${FONT_JA}`;
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
     jaLines.forEach((line, i) => {
+      // Aussi grand que possible : les kanjis ont besoin de place pour être lisibles.
+      let size = 54;
+      do {
+        ctx.font = `500 ${size}px ${FONT_JA}`;
+        size -= 2;
+      } while (size >= 38 && ctx.measureText(line).width > W - 32);
       ctx.fillText(fitText(ctx, line, W - 32), W / 2, y0 + JA_PADDING + JA_LINE * (i + 0.5));
     });
   }
 
   return canvas;
+}
+
+/** Pastille ronde avec le numéro du lieu dans le parcours. */
+function drawNumber(ctx, number, x, y, radius, background, color) {
+  ctx.fillStyle = background;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = color;
+  const size = radius * (number < 10 ? 1.2 : number < 100 ? 1.02 : 0.78);
+  ctx.font = `700 ${size}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(number), x, y + size * 0.05);
+}
+
+/**
+ * Écrit un mot aussi grand que possible dans un rectangle, centré. Un titre de
+ * plusieurs mots passe sur deux lignes si cela permet de l'écrire plus gros.
+ */
+function drawWord(ctx, word, x, y, width, height, maxSize) {
+  const MIN_SIZE = 34, LINE = 1.1; // LINE : hauteur d'une ligne, en part de la taille du texte
+  const spaces = [...word.matchAll(/\s+/g)];
+  const candidates = [[word], ...spaces.map((m) => [word.slice(0, m.index), word.slice(m.index + m[0].length)])];
+  // On mesure le texte une fois, à 100 px : sa largeur est proportionnelle à la taille.
+  ctx.font = `700 100px ${FONT}`;
+  let best = null;
+  for (const lines of candidates) {
+    const widest = Math.max(...lines.map((line) => ctx.measureText(line).width));
+    const size = Math.min(maxSize, (100 * width) / widest, (0.92 * height) / (lines.length * LINE));
+    if (!best || size > best.size * 1.08) best = { lines, size };
+  }
+  const size = Math.max(MIN_SIZE, best.size);
+  ctx.font = `700 ${size}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  best.lines.forEach((line, i) => {
+    const middle = y + height / 2 + (i - (best.lines.length - 1) / 2) * size * LINE;
+    ctx.fillText(fitText(ctx, line, width), x + width / 2, middle + size * 0.04);
+  });
 }
 
 /** Dessine l'image en la recadrant au centre pour remplir w × h (comme CSS « object-fit: cover »). */

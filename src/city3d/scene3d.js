@@ -12,50 +12,60 @@
 //
 // Pour rester fluide sur un ordinateur modeste :
 //   - rendu à la demande : on ne redessine que si quelque chose a bougé ;
-//   - niveau de détail : les lignes d'étage, les arbres et les noms de rues
-//     ne sont dessinés que près de la caméra (de loin, ils ne se lisent pas) ;
+//   - niveau de détail : les cheminées, les arbres et les noms de rues ne
+//     sont dessinés que près de la caméra (de loin, ils ne se lisent pas) ;
+//   - ombres calculées une seule fois par quartier ;
 //   - résolution adaptative (quality.js).
 
 import {
-  Color, DirectionalLight, DoubleSide, Fog, Group, LineBasicMaterial, LineSegments, Mesh, PCFShadowMap, PerspectiveCamera, Plane,
-  Raycaster, Scene, ShadowMaterial, Vector2, Vector3, WebGLRenderer,
+  Color, DirectionalLight, DoubleSide, Fog, Group, HemisphereLight, LineSegments, Mesh, MeshLambertMaterial, PCFShadowMap,
+  PerspectiveCamera, Plane, Raycaster, Scene, ShadowMaterial, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { disposeLabels, orientLabel } from './ground.js';
 import { createQuality } from './quality.js';
-import { createFacadeMaterial } from './facadeMaterial.js';
+import { createEdgeMaterial, createFacadeMaterial } from './facadeMaterial.js';
 
 // Distances (m) au-delà desquelles on ne dessine plus certains détails
 const DETAIL = {
-  floors: 700,
-  trees: 1600,
+  chimneys: 900,
+  trees: 2200,
   labels: 1300,
 };
 
 // Deux niveaux de qualité (voir setQuality) :
 //   normal : pour un ordinateur à puce graphique intégrée ;
-//   high   : ombres portées des bâtiments, image plus nette, détails visibles
-//            de plus loin. Par défaut sur téléphone, où la puce graphique est
-//            faite pour ça et l'écran très dense.
+//   high   : ombres plus fines, image plus nette, détails visibles de plus
+//            loin. Par défaut sur téléphone, où la puce graphique est faite
+//            pour ça et l'écran très dense.
 const QUALITY = {
-  normal: { shadows: false, maxRatio: 1.5, detail: 1 },
-  high: { shadows: true, maxRatio: 2, detail: 1.8 },
+  normal: { shadowSize: 2048, maxRatio: 1.5, detail: 1 },
+  high: { shadowSize: 4096, maxRatio: 2, detail: 1.8 },
 };
 
-// Le soleil, comme pour l'ombrage des murs (wireframe.js) : au sud-ouest,
-// à 38° au-dessus de l'horizon. Les ombres s'allongent vers le nord-est.
-const SUN_ELEVATION = (38 * Math.PI) / 180;
-const SUN_DIRECTION = new Vector3(-0.6 * Math.cos(SUN_ELEVATION), Math.sin(SUN_ELEVATION), 0.8 * Math.cos(SUN_ELEVATION))
+// Le soleil : au sud-ouest, à 44° au-dessus de l'horizon. Les ombres
+// s'allongent vers le nord-est et restent plus courtes que les immeubles :
+// les rues ne sont pas noyées dans le noir.
+const SUN_ELEVATION = (44 * Math.PI) / 180;
+const SUN_DIRECTION = new Vector3(-0.62 * Math.cos(SUN_ELEVATION), Math.sin(SUN_ELEVATION), 0.78 * Math.cos(SUN_ELEVATION))
   .normalize();
+// Lumière du soleil (chaude) et lumière du ciel (bleutée d'en haut, plus
+// chaude d'en bas, renvoyée par le sol). Leur somme donne une surface blanche
+// en plein soleil ; le ciel seul, une surface à l'ombre.
+const SUNLIGHT = { color: 0xfff0d8, intensity: 1.75 };
+const SKYLIGHT = { sky: 0xeaf1fa, ground: 0xe6d9c4, intensity: 2.05 };
 
 // Inclinaison maximale de la caméra : 0 = vue de dessus, 90° = au ras du sol.
 // À 65°, on voit le plateau de biais sans jamais se retrouver dans les rues.
 const MAX_TILT = (65 * Math.PI) / 180;
+// Place à garder au-dessus d'un toit pour y afficher la carte du lieu et son mât (px)
+const CARD_ROOM = 222;
+// Vue d'ensemble (frameBoard) : son inclinaison, et la place laissée autour du
+// plateau, en part de l'écran
+const OVERVIEW_TILT = (46 * Math.PI) / 180;
+const MARGIN = { side: 0.03, top: 0.04, bottom: 0.07 };
 
-const COLORS = {
-  background: 0xf3efe8, // la pièce autour de la table
-  floors: 0xb3b6bb,     // lignes d'étage, plus discrètes que les arêtes
-};
+const BACKGROUND = 0xf1ebdf; // la pièce autour de la table
 
 /**
  * @param {HTMLElement} container
@@ -68,17 +78,14 @@ export function createScene3D(container) {
 
   // Ombres : le soleil ne bouge pas, les bâtiments non plus. La carte des
   // ombres (une image vue depuis le soleil) n'est donc calculée qu'une fois par
-  // quartier (autoUpdate = false). Ensuite, chaque image se contente de la lire
-  // sur le sol : presque gratuit.
+  // quartier (autoUpdate = false). Ensuite, chaque image se contente de la lire :
+  // presque gratuit.
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
-  const sun = new DirectionalLight(0xffffff, 1);
-  sun.castShadow = false;
-  sun.shadow.radius = 2; // bord de l'ombre adouci
-  sun.shadow.bias = -0.0005;
-  // Les bâtiments sont en MeshBasicMaterial : la lumière ne change pas leurs
-  // couleurs (l'ombrage est déjà peint dans les sommets). Elle ne sert qu'aux ombres.
+  const sun = new DirectionalLight(SUNLIGHT.color, SUNLIGHT.intensity);
+  sun.castShadow = true;
+  sun.shadow.radius = 1.6; // bord de l'ombre adouci
   let shadowOverlay = null; // le dessus du plateau, qui reçoit les ombres
   let level = QUALITY.normal;
 
@@ -89,10 +96,11 @@ export function createScene3D(container) {
   };
 
   const scene = new Scene();
-  scene.background = new Color(COLORS.background);
+  scene.background = new Color(BACKGROUND);
   // Le brouillard fond la table dans le fond de la pièce. Ses distances sont
   // réglées selon la taille du plateau.
-  scene.fog = new Fog(COLORS.background, 2000, 8000);
+  scene.fog = new Fog(BACKGROUND, 2000, 8000);
+  scene.add(sun, sun.target, new HemisphereLight(SKYLIGHT.sky, SKYLIGHT.ground, SKYLIGHT.intensity));
 
   // Champ de vision 45° : moins de déformation sur les bords, plus « maquette ».
   const camera = new PerspectiveCamera(45, 1, 5, 50000);
@@ -112,47 +120,58 @@ export function createScene3D(container) {
   controls.addEventListener('change', invalidate);
 
   // Les matériaux sont partagés par tous les quartiers : on les crée une fois.
-  // vertexColors : la couleur vient de chaque sommet (voir wireframe.js), ce
-  // qui permet l'ombrage des murs et le trait brique des monuments.
-  const lineMaterial = new LineBasicMaterial({ vertexColors: true });
-  const floorMaterial = new LineBasicMaterial({ color: COLORS.floors });
+  // vertexColors : la couleur vient de chaque sommet (voir wireframe.js).
+  const edgeMaterial = createEdgeMaterial();
   // Murs et toits, avec les fenêtres peintes par le GPU (facadeMaterial.js)
   const faceMaterial = createFacadeMaterial();
+  const chimneyMaterial = new MeshLambertMaterial({ vertexColors: true, flatShading: true });
 
   let city = null;   // Group contenant le plateau affiché
   let labels = [];   // noms de rues, réorientés à chaque image
-  let tiles = [];    // { faces, floors, edges, center, radius } : une entrée par tuile de 400 m
+  let tiles = [];    // { faces, edges, details, center, radius } : une entrée par tuile de 400 m
   let trees = [];    // tuiles d'arbres { object, center, radius }
-  let hiddenLines = true;
+  let wireframe = false;
   let bounds = null; // rectangle du plateau { minX, maxX, minZ, maxZ }
+  let outline = [];  // son contour [{ x, z }]
+  let topInset = 0;  // px : hauteur cachée par la barre d'outils
+  let framed = false; // vue d'ensemble, à laquelle on n'a pas encore touché
 
   /**
-   * @param {Array<{ edges, floors, faces }>} tileGeometries  bâtiments et structures (wireframe.js, structures.js)
-   * @param {{ group: Group, bounds: object, size: number }} board  le plateau (board.js)
-   * @param {{ group: Group, labels: Mesh[], trees: LineSegments[] }} ground  sol du quartier (ground.js)
+   * @param {Array<{ key: string, faces, edges, details }>} tileGeometries  bâtiments, ponts, monuments (finishTile, wireframe.js)
+   * @param {{ group: Group, top: Mesh, bounds: object, size: number }} board  le plateau (board.js)
+   * @param {{ group: Group, labels: Mesh[] }} ground  sol du quartier (ground.js)
+   * @param {import('three').InstancedMesh[]} treeTiles  arbres (trees.js)
    */
-  function setCity(tileGeometries, board, ground) {
+  function setCity(tileGeometries, board, ground, treeTiles) {
     clearCity();
     city = new Group();
 
-    for (const { edges, floors, faces } of tileGeometries) {
-      const facesMesh = new Mesh(faces, faceMaterial);
-      const floorLines = new LineSegments(floors, floorMaterial);
-      const edgeLines = new LineSegments(edges, lineMaterial);
-      city.add(facesMesh, floorLines, edgeLines);
+    for (const { key, faces, edges, details } of tileGeometries) {
+      const tile = {
+        key,
+        faces: new Mesh(faces, faceMaterial),
+        edges: new LineSegments(edges, edgeMaterial.material),
+        details: details && new Mesh(details, chimneyMaterial),
+      };
+      tile.faces.castShadow = true;
+      tile.faces.receiveShadow = true;
+      city.add(tile.faces, tile.edges);
+      if (tile.details) {
+        tile.details.receiveShadow = true;
+        city.add(tile.details);
+      }
       // Sphère englobante de la tuile : sert au tri par distance (niveau de détail)
-      edges.computeBoundingSphere();
-      const { center, radius } = edges.boundingSphere;
-      tiles.push({ faces: facesMesh, floors: floorLines, edges: edgeLines, center, radius });
+      faces.computeBoundingSphere();
+      tiles.push({ ...tile, center: faces.boundingSphere.center, radius: faces.boundingSphere.radius });
     }
 
     city.add(board.group, ground.group);
 
-    // Ombres portées : un calque transparent, de la forme du plateau, posé
+    // Ombres portées au sol : un calque transparent, de la forme du plateau, posé
     // juste au-dessus du sol. Il n'affiche que l'ombre (ShadowMaterial) et
     // assombrit donc aussi bien les rues que les jardins ou l'eau.
     shadowOverlay = new Mesh(board.top.geometry.clone(), new ShadowMaterial({
-      color: 0x1e2a3c, opacity: 0.22, depthWrite: false,
+      color: 0x35415c, opacity: 0.34, depthWrite: false,
       side: DoubleSide, // triangles parfois tournés vers le bas (voir board.js)
     }));
     shadowOverlay.position.y = 0.05;
@@ -160,24 +179,25 @@ export function createScene3D(container) {
     shadowOverlay.renderOrder = -0.5; // après les chaussées, avant les noms de rues
     city.add(shadowOverlay);
     placeSun(board.bounds);
+
     labels = ground.labels;
-    trees = ground.trees.map((object) => {
-      object.geometry.computeBoundingSphere();
-      const { center, radius } = object.geometry.boundingSphere;
-      return { object, center, radius };
+    trees = treeTiles.map((object) => {
+      city.add(object);
+      object.receiveShadow = true;
+      return { object, center: object.boundingSphere.center, radius: object.boundingSphere.radius };
     });
     scene.add(city);
 
     bounds = board.bounds;
+    outline = board.outline;
     const { size } = board;
     // On peut s'approcher jusqu'à voir les rues de près, et reculer jusqu'à
     // voir le plateau entier sur la table.
-    applyQuality();
     controls.minDistance = Math.max(120, size * 0.08);
-    controls.maxDistance = size * 2.2;
-    scene.fog.near = size * 2;
-    scene.fog.far = size * 6;
+    controls.maxDistance = size * 2.6;
+    applyWireframe();
     frameBoard();
+    renderer.shadowMap.needsUpdate = true; // nouvelle ville, nouvelles ombres
     invalidate();
   }
 
@@ -193,15 +213,23 @@ export function createScene3D(container) {
     cam.left = -r; cam.right = r; cam.top = r; cam.bottom = -r;
     cam.near = 1; cam.far = 4 * r;
     cam.updateProjectionMatrix();
-    // Environ un pixel d'ombre pour 50 cm de terrain, sans dépasser ce que la puce accepte
-    const wanted = 2 ** Math.ceil(Math.log2((2 * r) / 0.5));
-    const size = Math.min(4096, renderer.capabilities.maxTextureSize, Math.max(1024, wanted));
-    if (sun.shadow.mapSize.x !== size) {
-      sun.shadow.mapSize.set(size, size);
-      sun.shadow.map?.dispose(); // recréée à la bonne taille au prochain rendu
-      sun.shadow.map = null;
-    }
-    if (!sun.parent) scene.add(sun, sun.target);
+    // Une surface éclairée ne doit pas se faire de l'ombre à elle-même : on
+    // décale la comparaison d'un peu plus d'un pixel d'ombre.
+    const pixel = (2 * r) / shadowSize();
+    sun.shadow.bias = -(0.35 + pixel * 1.1) / (cam.far - cam.near);
+  }
+
+  const shadowSize = () => Math.min(level.shadowSize, renderer.capabilities.maxTextureSize);
+
+  /** Change la finesse de la carte des ombres (une image carrée, de `size` pixels de côté). */
+  function resizeShadows() {
+    const size = shadowSize();
+    if (sun.shadow.mapSize.x === size) return;
+    sun.shadow.mapSize.set(size, size);
+    sun.shadow.map?.dispose(); // recréée à la bonne taille au prochain rendu
+    sun.shadow.map = null;
+    if (bounds) placeSun(bounds);
+    renderer.shadowMap.needsUpdate = true;
   }
 
   /**
@@ -210,27 +238,56 @@ export function createScene3D(container) {
   function setQuality(name) {
     level = QUALITY[name] ?? QUALITY.normal;
     quality.setMaxRatio(level.maxRatio);
-    applyQuality();
-  }
-
-  function applyQuality() {
-    sun.castShadow = level.shadows;
-    for (const tile of tiles) tile.faces.castShadow = level.shadows;
-    if (shadowOverlay) shadowOverlay.visible = level.shadows && hiddenLines;
-    renderer.shadowMap.needsUpdate = true; // on recalcule la carte des ombres
+    resizeShadows();
     invalidate();
   }
 
-  /** Vue d'ensemble du plateau, depuis le sud, légèrement en plongée. */
+  /**
+   * Vue d'ensemble : le plateau entier, vu du sud en plongée, aussi grand que
+   * possible à l'écran.
+   */
   function frameBoard() {
     if (!bounds) return;
-    const cx = (bounds.minX + bounds.maxX) / 2;
-    const cz = (bounds.minZ + bounds.maxZ) / 2;
-    const size = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ);
     animation = null;
-    controls.target.set(cx, 0, cz);
-    camera.position.set(cx, size * 0.95, cz + size * 0.85);
+    framed = true;
+    const cx = (bounds.minX + bounds.maxX) / 2, cz = (bounds.minZ + bounds.maxZ) / 2;
+    const back = new Vector3(0, Math.cos(OVERVIEW_TILT), Math.sin(OVERVIEW_TILT)); // du plateau vers la caméra
+    const target = new Vector3(cx, 0, cz);
+    const place = (distance) => {
+      camera.position.copy(target).addScaledVector(back, distance);
+      camera.lookAt(target);
+      camera.updateMatrixWorld();
+    };
+    // La zone libre, en coordonnées d'écran (de -1 à 1, le haut est à 1)
+    const free = {
+      right: 1 - 2 * MARGIN.side,
+      top: 1 - 2 * (MARGIN.top + Math.min(0.4, topInset / (container.clientHeight || 1))),
+      bottom: -1 + 2 * MARGIN.bottom,
+    };
+    // On projette le contour à l'écran et on corrige la distance et le centre,
+    // jusqu'à ce qu'il remplisse la zone libre. Quelques passes suffisent.
+    let distance = Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ) * 1.4;
+    const p = new Vector3();
+    for (let pass = 0; pass < 6; pass++) {
+      place(distance);
+      let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
+      for (const { x, z } of outline) {
+        p.set(x, 0, z).project(camera);
+        left = Math.min(left, p.x); right = Math.max(right, p.x);
+        bottom = Math.min(bottom, p.y); top = Math.max(top, p.y);
+      }
+      distance *= Math.max((right - left) / (2 * free.right), (top - bottom) / (free.top - free.bottom));
+      const reach = distance * Math.tan((camera.fov * Math.PI) / 360); // m entre le centre et le haut de l'écran
+      target.x += ((left + right) / 2) * reach * camera.aspect;
+      target.z -= (((top + bottom) / 2 - (free.top + free.bottom) / 2) * reach) / Math.cos(OVERVIEW_TILT);
+    }
+    controls.maxDistance = Math.max(controls.maxDistance, distance * 1.25);
+    scene.fog.near = distance * 1.5;
+    scene.fog.far = distance * 4.5;
+    place(distance);
+    controls.target.copy(target);
     controls.update();
+    invalidate();
   }
 
   /**
@@ -265,18 +322,24 @@ export function createScene3D(container) {
       });
     }
     city.traverse((obj) => obj.geometry?.dispose());
+    for (const { object } of trees) {
+      object.material.dispose();
+      object.dispose(); // la liste des positions, propre aux InstancedMesh
+    }
     disposeLabels(labels);
     labels = [];
     tiles = [];
     trees = [];
     shadowOverlay = null;
+    painted = [];
     city = null;
   }
 
-  // Calques posés par-dessus le plateau, chacun sous un nom : les bâtiments
-  // des lieux (« highlights », placeBuildings.js), les repères de
-  // l'entraînement (« training »)… Ils changent avec les lieux, pas avec le
-  // quartier : on les garde à part. Remplacer un calque libère l'ancien.
+  // Calques posés par-dessus le plateau, chacun sous un nom : le parcours
+  // (« route », routePath.js), les anneaux des lieux hors des bâtiments
+  // (« rings », placeBuildings.js), les repères de l'entraînement
+  // (« training »)… Ils changent avec les lieux, pas avec le quartier : on les
+  // garde à part. Remplacer un calque libère l'ancien.
   const layers = new Map();
   function setLayer(name, group) {
     const old = layers.get(name);
@@ -294,15 +357,56 @@ export function createScene3D(container) {
     }
     invalidate();
   }
-  const setHighlights = (group) => setLayer('highlights', group);
 
-  function setHiddenLines(on) {
-    hiddenLines = on;
-    if (shadowOverlay) shadowOverlay.visible = level.shadows && on;
-    renderer.shadowMap.needsUpdate = true;
-    // Sans faces, les lignes d'étage de tous les bâtiments se superposeraient
-    // en un fouillis illisible : updateDetails les masque avec elles.
+  // --- Repeindre des bâtiments ----------------------------------------------------
+  //
+  // Le bâtiment d'un lieu change de couleur. On ne lui ajoute rien : on
+  // modifie directement les couleurs de ses sommets dans la géométrie de la
+  // tuile, en gardant une copie des anciennes pour pouvoir les remettre.
+  let painted = []; // { colors, from, saved }
+
+  /**
+   * @param {Array<{ tile: string, ranges: Array<{ from: number, roofFrom: number, to: number }> }>} parts
+   * @param {{ roof: Color, wall: Color }} paint
+   */
+  function repaint(parts, paint) {
+    for (const { colors, from, saved } of painted) {
+      colors.array.set(saved, from);
+      colors.needsUpdate = true; // la copie du GPU est à refaire
+    }
+    painted = [];
+    for (const part of parts) {
+      for (const { tile: key = part.tile, from, roofFrom, to } of part.ranges) {
+        const colors = tiles.find((tile) => tile.key === key)?.faces.geometry.getAttribute('color');
+        if (!colors) continue;
+        const { array } = colors;
+        painted.push({ colors, from: from * 3, saved: array.slice(from * 3, to * 3) });
+        for (let i = from; i < to; i++) {
+          // Une maquette n'a pas de toit à part (roofFrom = from) : on la teinte
+          // tout entière, mais moins fort, pour qu'elle reste reconnaissable.
+          const whole = roofFrom === from;
+          const c = whole || i >= roofFrom ? paint.roof : paint.wall;
+          const k = whole ? 0.42 : i >= roofFrom ? 0.86 : 0.45;
+          array[i * 3] += (c.r - array[i * 3]) * k;
+          array[i * 3 + 1] += (c.g - array[i * 3 + 1]) * k;
+          array[i * 3 + 2] += (c.b - array[i * 3 + 2]) * k;
+        }
+        colors.needsUpdate = true;
+      }
+    }
     invalidate();
+  }
+
+  /** Vue filaire : on ne garde que les arêtes des bâtiments. */
+  function setWireframe(on) {
+    wireframe = on;
+    applyWireframe();
+    invalidate();
+  }
+
+  function applyWireframe() {
+    if (shadowOverlay) shadowOverlay.visible = !wireframe; // pas de volumes, pas d'ombres
+    edgeMaterial.setBold(wireframe);
   }
 
   // --- Niveau de détail ----------------------------------------------------------
@@ -314,8 +418,8 @@ export function createScene3D(container) {
     const k = level.detail;
     for (const tile of tiles) {
       const d = cam.distanceTo(tile.center) - tile.radius;
-      tile.faces.visible = hiddenLines;
-      tile.floors.visible = hiddenLines && d < DETAIL.floors * k;
+      tile.faces.visible = !wireframe;
+      if (tile.details) tile.details.visible = !wireframe && d < DETAIL.chimneys * k;
     }
     for (const tree of trees) {
       tree.object.visible = cam.distanceTo(tree.center) - tree.radius < DETAIL.trees * k;
@@ -352,31 +456,60 @@ export function createScene3D(container) {
 
   let animation = null;
 
-  /** Vole vers une position de caméra qui regarde `target`. */
-  function flyTo(target, position) {
-    const distance = camera.position.distanceTo(position);
+  /**
+   * Vole vers un point de vue sur un lieu.
+   *
+   * On ne vise pas exactement le lieu. Sa carte s'affiche au-dessus du toit, et
+   * la barre d'outils cache le haut de la vue : si la place manque, on regarde
+   * un peu plus loin que le lieu, et il arrive plus bas à l'écran.
+   *
+   * @param {{ x: number, z: number, top?: number }} place  top : hauteur du toit (m)
+   * @param {Vector3} offset  position de la caméra par rapport au lieu, au sol
+   */
+  function flyTo({ x, z, top = 0 }, offset) {
+    framed = false;
+    // Un très haut bâtiment (la tour Montparnasse) se regarde de plus loin.
+    const back = offset.clone().multiplyScalar(Math.max(1, (top * 2.4) / offset.y));
+    const D = back.length();
+    const cos = back.y / D, sin = Math.sqrt(1 - cos * cos); // inclinaison de la caméra
+    const tan = Math.tan((camera.fov * Math.PI) / 360);
+    const height = container.clientHeight || 1;
+
+    // Où le toit se voit-il à l'écran, si l'on vise le lieu ? (en pixels depuis le haut)
+    const roof = (height / 2) * (1 - (top * sin) / (tan * (D - top * cos)));
+    const wanted = Math.min(topInset + CARD_ROOM, 0.72 * height);
+    let further = 0; // de combien de mètres viser au-delà du lieu
+    if (roof < wanted) {
+      const y = tan * (1 - (2 * wanted) / height);
+      further = (top * sin - y * (D - top * cos)) / (cos - y * sin);
+    }
+    const target = new Vector3(-back.x, 0, -back.z).setLength(further);
+    target.x += x;
+    target.z += z;
+    const position = target.clone().add(back);
+
     animation = {
       start: performance.now(),
-      duration: Math.min(2000, Math.max(800, 500 + distance * 1.5)),
+      duration: Math.min(2000, Math.max(800, 500 + camera.position.distanceTo(position) * 1.5)),
       fromTarget: controls.target.clone(),
-      toTarget: target.clone(),
+      toTarget: target,
       fromPos: camera.position.clone(),
-      toPos: position.clone(),
+      toPos: position,
     };
   }
 
-  /** Va regarder le point (x, z) en gardant l'angle de vue actuel. */
+  /** Va regarder un lieu en gardant l'angle de vue actuel. */
   const FOCUS_DISTANCE = 450; // m, distance caméra ↔ point visé à l'arrivée
-  function focusOn(x, z) {
-    const target = new Vector3(x, 0, z);
+  function focusOn(place) {
     const offset = camera.position.clone().sub(controls.target);
     offset.setLength(Math.min(offset.length(), FOCUS_DISTANCE));
-    flyTo(target, target.clone().add(offset));
+    flyTo(place, offset);
   }
 
   // Si l'utilisateur touche à la vue pendant l'animation, il reprend la main.
   controls.addEventListener('start', () => {
     animation = null;
+    framed = false;
   });
 
   // --- Tourner le plateau -------------------------------------------------------
@@ -401,6 +534,7 @@ export function createScene3D(container) {
   /** Même chose, en douceur (boutons ↺ ↻ et « nord »). */
   function rotateBy(angle) {
     if (Math.abs(angle) < 1e-3) return;
+    framed = false;
     animation = {
       start: performance.now(),
       duration: 350 + Math.abs(angle) * 300,
@@ -512,8 +646,16 @@ export function createScene3D(container) {
     renderer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    if (framed) frameBoard(); // on garde le plateau bien cadré
     invalidate();
   }).observe(container);
+
+  /** Hauteur cachée par la barre d'outils, en haut : la vue d'ensemble en tient compte. */
+  function setTopInset(px) {
+    if (px === topInset) return;
+    topInset = px;
+    if (framed) frameBoard();
+  }
 
   // La boucle ne tourne que lorsque la vue 3D est affichée : inutile de faire
   // chauffer le GPU pour un onglet caché.
@@ -559,6 +701,6 @@ export function createScene3D(container) {
     scene, camera, domElement: renderer.domElement,
     // Netteté maximale des textures vues de biais (au plus 8 : au-delà, rien ne se voit)
     maxAnisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
-    setCity, setHighlights, rotateBy, setQuality, setLayer, setHiddenLines, focusOn, flyTo, frameBoard, pickGround, onFrame, start, stop, invalidate,
+    setCity, repaint, rotateBy, setQuality, setLayer, setWireframe, setTopInset, getTopInset: () => topInset, focusOn, flyTo, frameBoard, pickGround, onFrame, start, stop, invalidate,
   };
 }

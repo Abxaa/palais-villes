@@ -1,17 +1,17 @@
-// Le sol du quartier : chaussées, Seine, espaces verts, arbres et noms de rues.
+// Le sol du quartier : parcs, Seine, chaussées, allées, voies ferrées et noms de rues.
 //
 // Tout est posé à plat à y = 0, à la même hauteur que le pied des bâtiments.
 // Pour éviter le scintillement entre couches superposées (« z-fighting »), on
 // ne compte pas sur la profondeur : les couches du sol n'écrivent pas dans le
 // tampon de profondeur (depthWrite: false) et sont dessinées dans un ordre
-// imposé (renderOrder) : dessus du plateau, puis végétation, puis eau, puis
-// chaussées. Les bâtiments, dessinés ensuite, passent naturellement par-dessus.
+// imposé (renderOrder, voir ORDER). Les bâtiments, dessinés ensuite, passent
+// naturellement par-dessus.
 //
 // Ces couches débordent du quartier (une rue continue au-delà de la limite).
 // Elles ne sont dessinées que là où le dessus du plateau a marqué le pochoir
 // (stencil, voir board.js) : elles s'arrêtent donc net au bord du plateau.
-// Les arbres et les noms de rues, eux, sont simplement filtrés : on ne garde
-// que ceux qui sont dans le quartier.
+// Les noms de rues, eux, sont simplement filtrés : on ne garde que ceux qui
+// sont dans le quartier. Les arbres ont leur propre fichier (trees.js).
 //
 // Comme pour les bâtiments, chaque couche est une seule géométrie fusionnée.
 
@@ -20,59 +20,81 @@ import {
   LineSegments, Mesh, MeshBasicMaterial, PlaneGeometry, ShapeUtils, SRGBColorSpace, Vector3,
 } from 'three';
 import { STENCIL_REF } from './board.js';
-import { pointInRing } from '../utils/geo.js';
 import { toLocal } from './projection.js';
+import { GROUND } from './palette.js';
 import { projectRing, tileKey } from './wireframe.js';
 
-export const GROUND_COLORS = {
-  road: 0xfaf9f6,       // chaussées, plus claires : on lit le plan des rues
-  water: 0xb4cfe0,
-  vegetation: 0xd3e2c0,
-  tree: 0x5f8a4e,
-  label: '#6b6f76',
-};
+// Ordre de dessin des couches, du dessous vers le dessus. Le dessus du plateau
+// est à -5 (board.js), les ombres à -0,5 (scene3d.js).
+const ORDER = { lawn: -4.5, wood: -4.4, pitch: -4.3, water: -4, bridge: -3, path: -2.5, road: -2, rail: -1.5, bridgeMask: -0.6, label: 0 };
 
 // Tuiles du sol, plus grandes que celles des bâtiments : il y a moins à y dessiner.
-const GROUND_TILE = 800; // m
-const TREE_SPACING = 11; // m entre deux arbres dans un bois ou un jardin
-const MAX_TREES = 6000;  // plafond, pour rester fluide sur les grands parcs
+const GROUND_TILE = 800;   // m
 const LABEL_SPACING = 160; // m : pas deux fois le même nom de rue à moins de cette distance
 const LABEL_MIN_GAP = 35;  // m : deux noms différents ne se chevauchent pas
 const MAX_LABELS = 250;    // chaque nom coûte un draw call : on garde les plus utiles
 const UNLABELED = new Set(['Escalier', 'Sentier', 'Chemin']); // allées de parc, escaliers
+const BRIDGE_SIDEWALK = 2.4; // m, trottoir de chaque côté d'un pont
+
+// Terrains de sport : la couleur dépend du sport (premier mot reconnu)
+const PITCHES = [
+  [/athlétisme/i, 0xc9785c], [/football|rugby|grand terrain/i, 0x9cc27a], [/tennis|padel/i, 0xc98f63],
+  [/basket|handball|volley|multi|city/i, 0x7fa3b8], [/natation/i, 0x7cc0dc], [/./, 0xb9c7a0],
+];
 
 /**
- * @param {{ roads: object[], water: number[][][][], vegetation: number[][][][] }} context  (contextLoader.js)
+ * @param {object} context  (contextLoader.js)
  * @param {(x: number, z: number) => boolean} inside  ce point est-il dans le quartier ?
- * @returns {{ group: Group, labels: Mesh[], trees: LineSegments[], surfaces: Mesh[] }}
- *   trees et surfaces sont découpés en tuiles : scene3d.js masque les tuiles lointaines.
+ * @returns {{ group: Group, labels: Mesh[] }}
  */
 export function buildGround(context, inside) {
   const group = new Group();
   group.name = 'ground';
+  const byTile = (polygon) => tileKey(...xz(polygon[0][0]), GROUND_TILE);
+  const all = () => 'all'; // peu de polygones : une seule géométrie
 
-  // L'eau tient en quelques polygones : une seule géométrie. Les chaussées et
-  // la végétation, bien plus nombreuses, sont rangées par tuiles.
-  const water = flatMeshes(context.water.map((w) => w.polygon), GROUND_COLORS.water, -2, () => 'all');
-  const vegetation = flatMeshes(context.vegetation, GROUND_COLORS.vegetation, -3,
-    (polygon) => tileKey(...xz(polygon[0][0]), GROUND_TILE));
-  const roads = roadMeshes(context.roads);
-  const surfaces = [...vegetation, ...roads];
-  const treeTiles = trees(context.vegetation, inside);
-  group.add(...water, ...surfaces, ...treeTiles);
+  group.add(
+    ...flatMeshes(context.lawns, layerMaterial(GROUND.lawn), ORDER.lawn, all),
+    ...flatMeshes(context.woods, layerMaterial(GROUND.wood), ORDER.wood, byTile),
+    ...pitchMeshes(context.pitches),
+    ...flatMeshes(context.water.map((w) => w.polygon), waterMaterial(), ORDER.water, all),
+    ...ribbonMeshes(context.roads.filter((r) => r.isPath), layerMaterial(GROUND.path), ORDER.path),
+    ...ribbonMeshes(context.roads.filter((r) => !r.isPath), layerMaterial(GROUND.road), ORDER.road),
+    ...bridgeDecks(context),
+  );
+  if (context.rails.length > 0) group.add(railLines(context.rails));
 
   const labels = streetLabels(context.roads, inside);
-  group.add(...labels);
-  return { group, labels, trees: treeTiles, surfaces };
-}
-
-function layerMaterial(color) {
-  return new MeshBasicMaterial({ color, depthWrite: false, side: DoubleSide, ...STENCIL_TEST });
+  for (const label of labels) group.add(label);
+  return { group, labels };
 }
 
 // Test du pochoir : ne dessiner que sur les pixels du dessus du plateau.
 // (Dans three.js, stencilWrite: true active le test du pochoir.)
 const STENCIL_TEST = { stencilWrite: true, stencilRef: STENCIL_REF, stencilFunc: EqualStencilFunc };
+
+function layerMaterial(color) {
+  return new MeshBasicMaterial({ color, depthWrite: false, side: DoubleSide, ...STENCIL_TEST });
+}
+
+/**
+ * L'eau : une teinte unie, avec de légères rides peintes par le GPU (comme les
+ * fenêtres, voir facadeMaterial.js). Elles s'effacent avec la distance.
+ */
+function waterMaterial() {
+  const material = layerMaterial(GROUND.water);
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = `varying vec2 vGround;\n${shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n  vGround = position.xz;')}`;
+    shader.fragmentShader = `varying vec2 vGround;\n${shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+  float wave = sin(vGround.y * 0.55 + 1.7 * sin(vGround.x * 0.11) + 0.9 * sin(vGround.x * 0.27 + vGround.y * 0.05));
+  float near = 1.0 - smoothstep(0.35, 1.2, fwidth(vGround.y) * 0.55);
+  diffuseColor.rgb *= 1.0 + near * (0.055 * smoothstep(0.80, 0.98, wave) - 0.02 * smoothstep(-0.4, -1.0, wave));`)}`;
+  };
+  return material;
+}
 
 /** [lng, lat] → [x, z] en mètres */
 function xz([lng, lat]) {
@@ -81,9 +103,8 @@ function xz([lng, lat]) {
 }
 
 /** Range des tableaux de sommets par clé de tuile, puis en fait des Mesh (un par tuile). */
-function tiledMeshes(byKey, color, order) {
-  const material = layerMaterial(color); // un seul matériau partagé par les tuiles
-  return [...byKey.values()].map((positions) => {
+function tiledMeshes(byKey, material, order) {
+  return [...byKey.values()].filter((positions) => positions.length > 0).map((positions) => {
     const mesh = new Mesh(geometry(positions), material);
     mesh.renderOrder = order;
     return mesh;
@@ -96,7 +117,7 @@ function bucket(byKey, key) {
 }
 
 /** Polygones (lng/lat) → surfaces planes triangulées, regroupées selon keyOf(polygone). */
-function flatMeshes(polygons, color, order, keyOf) {
+function flatMeshes(polygons, material, order, keyOf) {
   const byKey = new Map();
   for (const polygon of polygons) {
     const [contour, ...holes] = polygon.map(projectRing).filter((r) => r.length >= 3);
@@ -106,21 +127,29 @@ function flatMeshes(polygons, color, order, keyOf) {
     const points = [contour, ...holes].flat();
     for (const tri of triangles) for (const i of tri) positions.push(points[i].x, 0, points[i].y);
   }
-  return tiledMeshes(byKey, color, order);
+  return tiledMeshes(byKey, material, order);
+}
+
+function pitchMeshes(pitches) {
+  const byColor = new Map();
+  for (const { polygon, kind } of pitches) {
+    bucket(byColor, PITCHES.find(([pattern]) => pattern.test(kind))[1]).push(polygon);
+  }
+  return [...byColor].flatMap(([color, polygons]) => flatMeshes(polygons, layerMaterial(color), ORDER.pitch, () => 'all'));
 }
 
 /**
- * Chaussées : chaque tronçon de route devient un ruban de la largeur de la
- * chaussée. Aux sommets, on ajoute un petit disque (un octogone) : sans lui,
- * on verrait une encoche à chaque virage, là où deux rectangles se rejoignent.
+ * Chaussées et allées : chaque tronçon devient un ruban de la largeur de la
+ * voie. Aux sommets, on ajoute un petit disque (un octogone) : sans lui, on
+ * verrait une encoche à chaque virage, là où deux rectangles se rejoignent.
  */
-function roadMeshes(roads) {
+function ribbonMeshes(roads, material, order, extraWidth = 0) {
   const byKey = new Map();
   for (const road of roads) {
     const pts = road.coords.map(([lng, lat]) => toLocal(lng, lat));
     // Un tronçon (d'un carrefour au suivant) est court : sa tuile est celle de son début.
     const positions = bucket(byKey, tileKey(pts[0].x, pts[0].z, GROUND_TILE));
-    const half = road.width / 2;
+    const half = road.width / 2 + extraWidth;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
       const len = Math.hypot(b.x - a.x, b.z - a.z);
@@ -136,10 +165,30 @@ function roadMeshes(roads) {
     // Disques aux extrémités (carrefours) et aux vrais virages seulement : sur
     // une ligne presque droite, l'encoche serait invisible.
     for (let i = 0; i < pts.length; i++) {
-      if (i === 0 || i === pts.length - 1 || turns(pts[i - 1], pts[i], pts[i + 1])) addDisc(positions, pts[i], half);
+      const end = i === 0 || i === pts.length - 1;
+      if (end ? extraWidth === 0 : turns(pts[i - 1], pts[i], pts[i + 1])) addDisc(positions, pts[i], half);
     }
   }
-  return tiledMeshes(byKey, GROUND_COLORS.road, -1);
+  return tiledMeshes(byKey, material, order);
+}
+
+/**
+ * Le dessus des ponts, posé sur l'eau et sous les chaussées. Il est dessiné
+ * deux fois : d'abord sa couleur, puis un « masque » invisible qui n'écrit que
+ * la profondeur. Sans ce masque, on verrait les murs des quais à travers le pont.
+ */
+function bridgeDecks({ bridges, roads }) {
+  const onBridge = roads.filter((r) => r.onBridge);
+  const deck = layerMaterial(GROUND.pavement);
+  const mask = new MeshBasicMaterial({
+    colorWrite: false, side: DoubleSide, ...STENCIL_TEST,
+    // Légèrement en retrait, pour ne pas manger le nom du pont écrit à la même hauteur
+    polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 8,
+  });
+  return [[deck, ORDER.bridge], [mask, ORDER.bridgeMask]].flatMap(([material, order]) => [
+    ...flatMeshes(bridges, material, order, () => 'all'),
+    ...ribbonMeshes(onBridge, material, order, BRIDGE_SIDEWALK),
+  ]);
 }
 
 const COS_TURN = Math.cos((12 * Math.PI) / 180);
@@ -158,67 +207,18 @@ function addDisc(positions, c, r) {
   }
 }
 
-/**
- * Arbres dans les zones de végétation, en filaire comme le reste : un tronc
- * et un houppier fait de deux cercles verticaux croisés. On les place sur une
- * grille légèrement décalée au hasard, pour éviter un effet « verger ».
- */
-function trees(vegetation, inside) {
-  const tiles = new Map(); // arbres rangés par tuile, comme les bâtiments
-  let count = 0;
-  for (const polygon of vegetation) {
-    const rings = polygon.map((ring) => ring.map(([lng, lat]) => {
-      const { x, z } = toLocal(lng, lat);
-      return [x, z];
-    }));
-    const [outer, ...holes] = rings;
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const [x, z] of outer) {
-      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-      minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
-    }
-    // Pour une haie (bande étroite), la grille ne tomberait sur aucun point :
-    // on garde alors au moins un arbre au centre.
-    for (let x = minX + TREE_SPACING / 2; x < maxX; x += TREE_SPACING) {
-      for (let z = minZ + TREE_SPACING / 2; z < maxZ; z += TREE_SPACING) {
-        if (count >= MAX_TREES) break;
-        const jx = x + (hash(x, z) - 0.5) * TREE_SPACING * 0.6;
-        const jz = z + (hash(z, x) - 0.5) * TREE_SPACING * 0.6;
-        if (!inside(jx, jz)) continue; // hors du plateau
-        if (!pointInRing([jx, jz], outer) || holes.some((h) => pointInRing([jx, jz], h))) continue;
-        const key = tileKey(jx, jz, GROUND_TILE);
-        if (!tiles.has(key)) tiles.set(key, []);
-        addTree(tiles.get(key), jx, jz, 7 + hash(jx, jz) * 7);
-        count++;
-      }
+/** Voies ferrées : un trait par voie, comme sur un plan. */
+function railLines(rails) {
+  const positions = [];
+  for (const line of rails) {
+    for (let i = 0; i < line.length - 1; i++) {
+      const [ax, az] = xz(line[i]), [bx, bz] = xz(line[i + 1]);
+      positions.push(ax, 0, az, bx, 0, bz);
     }
   }
-  const material = new LineBasicMaterial({ color: GROUND_COLORS.tree });
-  return [...tiles.values()].map((positions) => new LineSegments(geometry(positions), material));
-}
-
-function addTree(positions, x, z, h) {
-  const trunk = h * 0.4;
-  const r = h * 0.3;
-  const cy = trunk + r;
-  positions.push(x, 0, z, x, trunk, z);
-  const N = 8;
-  for (const [ux, uz] of [[1, 0], [0, 1]]) {
-    for (let k = 0; k < N; k++) {
-      const a1 = (k / N) * Math.PI * 2;
-      const a2 = ((k + 1) / N) * Math.PI * 2;
-      positions.push(
-        x + Math.cos(a1) * r * ux, cy + Math.sin(a1) * r, z + Math.cos(a1) * r * uz,
-        x + Math.cos(a2) * r * ux, cy + Math.sin(a2) * r, z + Math.cos(a2) * r * uz,
-      );
-    }
-  }
-}
-
-/** Pseudo-hasard stable (le même à chaque chargement) entre 0 et 1. */
-function hash(a, b) {
-  const s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
-  return s - Math.floor(s);
+  const mesh = new LineSegments(geometry(positions), new LineBasicMaterial({ color: 0x8f8a80, depthWrite: false, ...STENCIL_TEST }));
+  mesh.renderOrder = ORDER.rail;
+  return mesh;
 }
 
 // --- Noms de rues -------------------------------------------------------------
@@ -236,6 +236,7 @@ const ABBREVIATIONS = {
   PARV: 'Parvis', JARD: 'Jardin', SQUA: 'Square', PRV: 'Parvis', FG: 'Faubourg', ST: 'Saint', STE: 'Sainte',
   GD: 'Grand', GDE: 'Grande', PT: 'Petit', PTS: 'Petits', PTES: 'Petites',
 };
+const ROMAN = /^(I|II|III|IV|VI{0,3}|IX|XI{0,3}|XIV|XVI{0,3})$/; // « Alexandre III », « Henri IV »
 const SMALL_WORDS = new Set(['de', 'du', 'des', 'la', 'le', 'les', 'l', 'd', 'aux', 'au', 'et', 'en', 'sur', 'sous']);
 
 /** « BD SAINT-GERMAIN » → « Boulevard Saint-Germain », « R DE L ODEON » → « Rue de l'Odeon » */
@@ -247,6 +248,7 @@ export function prettyStreetName(raw) {
       if ((word === 'L' || word === 'D') && i > 0 && i < words.length - 1) return `${word.toLowerCase()}'`;
       const expanded = ABBREVIATIONS[word];
       if (expanded && (i === 0 || ['ST', 'STE', 'FG', 'GD', 'GDE'].includes(word))) return expanded;
+      if (i > 0 && ROMAN.test(word)) return word;
       return word
         .toLowerCase()
         .split(/([-'’])/)
@@ -319,7 +321,7 @@ function textTexture(text) {
   canvas.width = Math.ceil(ctx.measureText(text).width) + 16;
   canvas.height = Math.round(LABEL_FONT_PX * 1.3);
   ctx.font = font; // changer la taille du canvas réinitialise son contexte
-  ctx.fillStyle = GROUND_COLORS.label;
+  ctx.fillStyle = GROUND.label;
   ctx.textBaseline = 'middle';
   ctx.fillText(text, 8, canvas.height / 2);
   const texture = new CanvasTexture(canvas);
@@ -348,7 +350,7 @@ function labelMesh(texture, point, angle, piece) {
   mesh.rotation.order = 'YXZ';
   mesh.rotation.x = -Math.PI / 2; // couché sur le sol
   mesh.position.set(point.x, 0, point.z);
-  mesh.renderOrder = 0; // après les chaussées
+  mesh.renderOrder = ORDER.label; // après les chaussées
   mesh.userData.angle = angle;
   orientLabel(mesh, new Vector3(1, 0, 0));
   return mesh;
@@ -384,4 +386,3 @@ function geometry(positions) {
   g.setAttribute('position', new Float32BufferAttribute(positions, 3));
   return g;
 }
-

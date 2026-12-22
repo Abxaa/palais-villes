@@ -17,10 +17,16 @@ import { loadContext } from './contextLoader.js';
 import { buildBoard } from './board.js';
 import { buildGround } from './ground.js';
 import { buildStructures } from './structures.js';
-import { buildCityGeometry } from './wireframe.js';
+import { buildCityGeometry, createTile, finishTile, tileKey } from './wireframe.js';
+import { buildTrees } from './trees.js';
+import { addModels, chooseModels } from './monuments/index.js';
 import { createScene3D } from './scene3d.js';
 import { createPanelLayer } from './panels.js';
-import { buildPlaceHighlights } from './placeBuildings.js';
+import { createBuildingFinder, createInsideTest } from './lookup.js';
+import { findPlaceBuildings, PLACE_PAINT } from './placeBuildings.js';
+import { createLabelLayer } from './labels.js';
+import { createStreets } from './streets.js';
+import { createRoutePath } from './routePath.js';
 import { createTraining } from './training.js';
 import {
   BufferGeometry, DoubleSide, Group, Line, LineBasicMaterial, Mesh, MeshBasicMaterial, RingGeometry,
@@ -50,11 +56,13 @@ const HELP = {
  */
 export async function createCityView(root, handlers) {
   const select = root.querySelector('#quarter-select');
-  const hiddenLinesBox = root.querySelector('#hidden-lines');
+  const wireframeBox = root.querySelector('#wireframe');
   const status = root.querySelector('#status3d');
   const retryBtn = root.querySelector('#retry3d');
   const help = root.querySelector('#help3d');
   const highQualityBox = root.querySelector('#high-quality');
+  const namesBox = root.querySelector('#show-names');
+  const routeBox = root.querySelector('#show-route');
 
   const scene3d = createScene3D(root.querySelector('#scene3d'));
 
@@ -71,6 +79,15 @@ export async function createCityView(root, handlers) {
     localStorage.setItem(QUALITY_KEY, name);
     scene3d.setQuality(name);
   });
+  // Cases « Noms » et « Parcours » : cochées au départ, choix retenu.
+  function rememberBox(box, key, apply) {
+    box.checked = localStorage.getItem(key) !== 'off';
+    box.addEventListener('change', () => {
+      localStorage.setItem(key, box.checked ? 'on' : 'off');
+      apply(box.checked);
+    });
+  }
+
   let addMode = false;
   let currentQuarter = null; // quartier affiché (ou en cours de chargement)
 
@@ -93,15 +110,34 @@ export async function createCityView(root, handlers) {
     },
   });
 
-  // --- Bâtiments des lieux ------------------------------------------------------------
+  const names = createLabelLayer(scene3d, panels.getRects);
+  rememberBox(namesBox, 'palais-names', names.setVisible);
+  names.setVisible(namesBox.checked);
+
+  // La barre d'outils recouvre le haut du plateau : ni les panneaux, ni les noms,
+  // ni la vue d'ensemble ne doivent passer dessous. Sa taille change avec la fenêtre.
+  const toolbar = root.querySelector('.toolbar3d');
+  new ResizeObserver(() => {
+    const { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: height } = toolbar;
+    panels.setToolbar({ left, right: left + width, top: 0, bottom: top + height });
+    scene3d.setTopInset(top + height);
+  }).observe(toolbar);
+
+  // --- Les lieux sur le plateau : bâtiments colorés et parcours -----------------------
   //
-  // On les recalcule quand un lieu est ajouté, déplacé ou supprimé, ou quand
-  // on change de quartier. Pas à chaque frappe dans un titre : la « clé »
-  // ne contient que les positions.
-  let shownBuildings = null; // bâtiments du quartier affiché
+  // On les recalcule quand un lieu est ajouté, déplacé, réordonné ou supprimé,
+  // ou quand on change de quartier. Pas à chaque frappe dans un titre : les
+  // « clés » ne contiennent que ce qui change le dessin.
+  let shown = null;         // plateau affiché : { parts, inside, buildingAt, roofAt, roads, streets }
   let places = [];
   let highlightKey = null;
+  let routeKey = null;
   let placesHidden = false; // plateau vide (entraînement « liste de mots »)
+
+  const route = createRoutePath(scene3d);
+  let routeStep = null;     // pendant la lecture du parcours : id du lieu de l'étape en cours
+  rememberBox(routeBox, 'palais-route', () => refreshBoard());
+
   /** Le lieu est-il visible sur le plateau ? (pendant l'entraînement : seulement s'il est dévoilé) */
   function isShown(place) {
     if (placesHidden) return false;
@@ -109,19 +145,42 @@ export async function createCityView(root, handlers) {
     return !training.isActive() || training.revealedIds().has(place.id);
   }
 
-  function refreshHighlights() {
-    if (!shownBuildings || !currentQuarter) return;
-    const onBoard = places.filter(isShown);
-    const key = `${currentQuarter.code}|${onBoard.map((p) => `${p.id}:${p.lng}:${p.lat}`).join(',')}`;
-    if (key === highlightKey) return;
-    highlightKey = key;
-    scene3d.setHighlights(buildPlaceHighlights(onBoard, shownBuildings));
+  function refreshBoard() {
+    if (!shown || !currentQuarter) return;
+    // number : le rang du lieu dans le parcours entier, tous quartiers confondus
+    const onBoard = places.map((place, i) => ({ ...place, number: i + 1 })).filter(isShown);
+
+    const key = `${currentQuarter.code}|${onBoard.map((p) => `${p.id}:${p.lng}:${p.lat}`).sort().join(',')}`;
+    if (key !== highlightKey) {
+      highlightKey = key;
+      const { parts, rings } = findPlaceBuildings(onBoard, shown.buildingAt, shown.parts);
+      scene3d.repaint(parts, PLACE_PAINT);
+      scene3d.setLayer('rings', rings);
+    }
+
+    // Le tracé donnerait les réponses de l'entraînement : on le cache alors.
+    const withRoute = routeBox.checked && !training.isActive() && !placesHidden;
+    const newRouteKey = withRoute && `${currentQuarter.code}|${onBoard.map((p) => `${p.number}:${p.id}:${p.lng}:${p.lat}`).join(',')}`;
+    if (newRouteKey !== routeKey) {
+      routeKey = newRouteKey;
+      shown.streets ??= createStreets(shown.roads, shown.inside);
+      route.show(withRoute ? onBoard : [], shown.streets);
+      route.play(routeStep);
+    }
+  }
+
+  /** Étape en cours du parcours (id du lieu), ou null quand la lecture s'arrête. */
+  function setRouteStep(id) {
+    if (id === routeStep) return;
+    routeStep = id;
+    panels.setPawn(id !== null);
+    route.play(id);
   }
 
   function renderPlaces(state) {
     panels.render(state);
     places = state.places;
-    refreshHighlights();
+    refreshBoard();
   }
 
   // --- Entraînement --------------------------------------------------------------
@@ -148,16 +207,15 @@ export async function createCityView(root, handlers) {
     },
   });
 
-  /** Le plateau suit l'entraînement : lieux visibles et bâtiments colorés. */
+  /** Le plateau suit l'entraînement : lieux visibles, bâtiments colorés, parcours. */
   function updateBoard() {
     panels.setBoardFilter(isShown);
-    highlightKey = null;
-    refreshHighlights();
+    refreshBoard();
   }
 
   trainBtn.addEventListener('click', () => {
     if (training.isActive() || placesHidden) return;
-    if (!currentQuarter || !shownBuildings) return;
+    if (!currentQuarter || !shown) return;
     const inQuarter = places.filter((p) => pointInRing([p.lng, p.lat], currentQuarter.ring));
     if (inQuarter.length === 0) {
       setStatus(`Aucun lieu posé dans ${currentQuarter.name} : posez-en d'abord, puis entraînez-vous.`);
@@ -217,7 +275,7 @@ export async function createCityView(root, handlers) {
   let focusToken = 0;        // pour ignorer un déplacement de caméra devenu obsolète
 
   select.addEventListener('change', () => showQuarter(Number(select.value)));
-  hiddenLinesBox.addEventListener('change', () => scene3d.setHiddenLines(hiddenLinesBox.checked));
+  wireframeBox.addEventListener('change', () => scene3d.setWireframe(wireframeBox.checked));
   retryBtn.addEventListener('click', () => showQuarter(currentQuarter?.code));
 
   function setStatus(text, isError = false) {
@@ -278,21 +336,39 @@ export async function createCityView(root, handlers) {
       if (signal.aborted) return false;
       const { buildings, context } = data;
 
-      // « Ce point (en mètres) est-il dans le quartier ? » : sert à découper le
-      // sol, les arbres, les noms de rues et les quais au bord du plateau.
-      const inside = (x, z) => {
-        const { lng, lat } = toLngLat(x, z);
-        return pointInRing([lng, lat], quarter.ring);
-      };
       const outline = quarter.ring.map(([lng, lat]) => toLocal(lng, lat));
+      // « Ce point (en mètres) est-il dans le quartier ? » : sert à découper les
+      // arbres, les noms de rues et les quais au bord du plateau.
+      const inside = createInsideTest(outline);
+      const buildingAt = createBuildingFinder(buildings);
       const board = buildBoard(outline);
-      const structures = buildStructures(context, buildings, inside);
       const ground = buildGround(context, inside);
-      ground.group.add(structures.quays);
-      scene3d.setCity([...buildCityGeometry(buildings), structures.tile], board, ground);
+
+      // Tout ce qui a du volume est rangé dans les mêmes tuiles : d'abord les
+      // bâtiments ordinaires, puis les ponts et clochers, puis les monuments.
+      const { models, ordinary } = chooseModels(buildings, inside);
+      const { tiles, parts } = buildCityGeometry(ordinary);
+      const tileAt = (x, z) => {
+        const key = tileKey(x, z);
+        if (!tiles.has(key)) tiles.set(key, createTile());
+        return tiles.get(key);
+      };
+      const { quays } = buildStructures(context, buildings, inside, tileAt);
+      ground.group.add(quays);
+      addModels(models, tileAt, parts, buildingAt);
+
+      const trees = buildTrees(context.planted, inside, buildingAt);
+      scene3d.setCity([...tiles].map(([key, tile]) => ({ key, ...finishTile(tile) })), board, ground, trees);
+
+      // Hauteur du toit à cet endroit : pour y planter le mât d'un lieu, ou y accrocher un nom
+      const roofAt = (x, z) => parts.get(buildingAt(x, z))?.top ?? 0;
+      shown = { parts, inside, buildingAt, roofAt, roads: context.roads, streets: null };
+      highlightKey = null;
+      routeKey = null;
+      panels.setHeights(roofAt);
       panels.setBoardFilter(isShown);
-      shownBuildings = buildings;
-      refreshHighlights();
+      names.setPlaces(namesOn(context.known, models, inside, roofAt));
+      refreshBoard();
       setStatus(`${quarter.name} (${arrLabel(quarter.arrondissement)}) · ${fmt(buildings.length)} bâtiments`);
       return true;
     } catch (err) {
@@ -328,8 +404,9 @@ export async function createCityView(root, handlers) {
     }
 
     const { x, z } = toLocal(place.lng, place.lat);
+    const top = shown?.roofAt(x, z) ?? 0;
     if (!route) {
-      scene3d.focusOn(x, z);
+      scene3d.focusOn({ x, z, top });
       return;
     }
 
@@ -345,10 +422,7 @@ export async function createCityView(root, handlers) {
         dz = (z - p.z) / length;
       }
     }
-    scene3d.flyTo(
-      new Vector3(x, 0, z),
-      new Vector3(x - dx * ROUTE_DISTANCE, ROUTE_HEIGHT, z - dz * ROUTE_DISTANCE),
-    );
+    scene3d.flyTo({ x, z, top }, new Vector3(-dx * ROUTE_DISTANCE, ROUTE_HEIGHT, -dz * ROUTE_DISTANCE));
   }
 
   // --- Affichage de la vue ----------------------------------------------------
@@ -398,5 +472,24 @@ export async function createCityView(root, handlers) {
     },
     isTraining: () => training.isActive(),
     renderPlaces,
+    setRouteStep,
   };
+}
+
+/**
+ * Les noms à afficher : ceux des maquettes d'abord, puis les endroits connus de
+ * la BD TOPO, du plus au moins important.
+ */
+function namesOn(known, models, inside, roofAt) {
+  const monuments = models.filter((m) => m.name).map((m) => ({ name: m.name, kind: 'landmark', x: m.x, y: m.top, z: m.z }));
+  const others = [];
+  for (const place of known) {
+    const { x, z } = toLocal(place.lng, place.lat);
+    if (!inside(x, z)) continue;
+    // La cathédrale porte déjà son nom : pas besoin de celui de la BD TOPO en double.
+    const twin = place.kind !== 'metro' && models.some((m) => m.name && Math.hypot(m.x - x, m.z - z) < (m.replaces ? Math.max(28, m.replaces[0] / 2) : 28));
+    if (twin && place.kind !== 'square' && place.kind !== 'park') continue;
+    others.push({ name: place.name, kind: place.kind, x, y: roofAt(x, z) + 1, z });
+  }
+  return [...monuments, ...others];
 }

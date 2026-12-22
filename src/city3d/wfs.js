@@ -31,10 +31,28 @@ function pageUrl(layer, bbox, properties, startIndex) {
   return `${WFS_URL}?${params}`;
 }
 
+// Ouvrir un plateau envoie une dizaine de requêtes d'un coup. Si l'IGN répond
+// « trop de requêtes » (429) ou « momentanément indisponible » (503), on
+// attend un peu et on redemande, de moins en moins vite.
+const RETRY_DELAYS = [800, 2000, 4500]; // ms
+
 async function fetchPage(url, signal) {
-  const res = await fetch(url, { signal });
-  if (!res.ok) throw new Error(`WFS IGN : HTTP ${res.status}`);
-  return res.json();
+  for (let attempt = 0; ; attempt++) {
+    let res = null;
+    try {
+      res = await fetch(url, { signal });
+    } catch (err) {
+      // Requête annulée, ou pas de connexion : inutile d'insister. Une coupure
+      // passagère, en revanche, mérite un second essai.
+      if (err.name === 'AbortError' || !navigator.onLine || attempt > 0) throw err;
+    }
+    if (res?.ok) return res.json();
+    const busy = res === null || res.status === 429 || res.status === 503;
+    if (!busy || attempt >= RETRY_DELAYS.length) throw new Error(`WFS IGN : HTTP ${res?.status}`);
+    // Le décalage au hasard évite que toutes les requêtes reviennent au même instant.
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS[attempt] * (0.8 + Math.random() * 0.5)));
+    signal?.throwIfAborted(); // quartier changé entre-temps : inutile d'insister
+  }
 }
 
 /**

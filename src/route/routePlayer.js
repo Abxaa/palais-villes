@@ -12,7 +12,7 @@
 /**
  * @param {{
  *   onStep: (place: object, previous: object | null) => void,
- *   onChange: (state: { active: boolean, index: number, total: number }) => void,
+ *   onChange: (state: { active: boolean, id: string | null, index: number, total: number }) => void,
  * }} handlers
  */
 export function createRoutePlayer({ onStep, onChange }) {
@@ -20,7 +20,7 @@ export function createRoutePlayer({ onStep, onChange }) {
   let currentId = null; // null = lecture arrêtée
 
   const indexOf = (id) => places.findIndex((p) => p.id === id);
-  const getState = () => ({ active: currentId !== null, index: indexOf(currentId), total: places.length });
+  const getState = () => ({ active: currentId !== null, id: currentId, index: indexOf(currentId), total: places.length });
 
   function goTo(index) {
     if (index < 0 || index >= places.length) return;

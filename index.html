@@ -129,13 +129,21 @@
           <div id="scene3d"></div>
           <div class="toolbar3d">
             <select id="quarter-select" aria-label="Quartier"></select>
-            <label class="check">
-              <input id="hidden-lines" type="checkbox" checked />
-              Masquer les arêtes cachées
+            <label class="check" title="Monuments, places, jardins, stations de métro… Les plus importants d'abord ; approchez-vous pour en voir plus.">
+              <input id="show-names" type="checkbox" checked />
+              Noms
             </label>
-            <label class="check" title="Ombres des bâtiments, image plus nette, détails visibles de plus loin. Peut ralentir un ordinateur sans carte graphique.">
+            <label class="check" title="Le chemin entre vos lieux, dans l'ordre de la liste, par les vraies rues">
+              <input id="show-route" type="checkbox" checked />
+              Parcours
+            </label>
+            <label class="check" title="Ombres plus fines, image plus nette, détails visibles de plus loin. Peut ralentir un ordinateur sans carte graphique.">
               <input id="high-quality" type="checkbox" />
               Haute qualité
+            </label>
+            <label class="check" title="N'afficher que les arêtes des bâtiments">
+              <input id="wireframe" type="checkbox" />
+              Filaire
             </label>
             <button id="train-btn" class="btn btn-small" type="button"
               title="Retrouver de mémoire où sont vos lieux sur ce plateau">🎯 S'entraîner</button>
@@ -147,7 +155,7 @@
           <!-- Encart de l'entraînement « liste de mots » (game/wordGame.js) -->
           <div id="word-game" class="training word-game" role="region" aria-label="Liste de mots" hidden></div>
           <p id="help3d" class="help3d">Glisser : se déplacer · Clic droit ou Ctrl + glisser : pivoter · Molette : zoom</p>
-          <p class="attribution3d">Bâtiments, rues, eau, végétation © IGN – BD TOPO® · Quartiers © Ville de Paris (ODbL)</p>
+          <p class="attribution3d">Plan, bâtiments et noms © IGN – BD TOPO® · Quartiers © Ville de Paris (ODbL)</p>
         </section>
 
         <div class="top-bar">

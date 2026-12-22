@@ -166,7 +166,11 @@ const player = createRoutePlayer({
     store.selectPlace(place.id); // l'éditeur affiche alors les notes de l'étape
     showPlace(place, { route: true, from: previous });
   },
-  onChange: (state) => sidebar.renderRoute(state),
+  onChange(state) {
+    sidebar.renderRoute(state);
+    // Le plateau met en valeur l'étape en cours sur le tracé du parcours.
+    cityView?.setRouteStep(state.active ? state.id : null);
+  },
 });
 
 const sidebar = createSidebar(document.getElementById('sidebar'), {
@@ -389,6 +393,7 @@ async function setView(view, { quarterCode = null } = {}) {
       cityView.show(mapView.getCenter(), quarterCode);
       // Parcours en cours : on se place directement sur l'étape actuelle.
       if (player.isActive()) {
+        cityView.setRouteStep(store.getState().selectedId);
         const { places, selectedId } = store.getState();
         const index = places.findIndex((p) => p.id === selectedId);
         if (index !== -1) cityView.focusPlace(places[index], { route: true, from: places[index - 1] ?? null });

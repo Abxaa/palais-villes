@@ -10,10 +10,10 @@ en commençant par Paris.
 | Outil de dev / bundler | **Vite** | Serveur de dev instantané, imports `npm` dans le navigateur, build simple. |
 | Langage | **JavaScript (modules ES)**, sans framework | L'appli tient surtout dans deux canvas (carte et 3D). Un framework UI ajouterait des concepts sans grand bénéfice. |
 | Carte 2D | **MapLibre GL JS** + style **OpenFreeMap** | Libre, gratuit, sans clé d'API. |
-| 3D | **three.js** | Standard de fait pour WebGL. `EdgesGeometry` donne directement les arêtes des bâtiments. |
+| 3D | **three.js** | Standard de fait pour WebGL. |
 | Bâtiments et sol | **BD TOPO (IGN)** via le WFS de la Géoplateforme (OSM/Overpass possible plus tard pour d'autres villes) | La BD TOPO a des hauteurs fiables sur Paris, et aussi les rues (avec nom officiel et largeur), l'eau et la végétation. OSM est universel, mais ses hauteurs sont incomplètes. Le sol est supposé plat (le dénivelé est ignoré). |
-| Lisibilité de la 3D | Ombrage précalculé par sommet, lignes d'étage, fenêtres en shader, sol coloré, arbres, noms de rues, quais, ponts, flèches | Tout est calculé au chargement, sauf les fenêtres, calculées pixel par pixel par le GPU : des milliers de fenêtres sans aucun sommet en plus. |
-| Fluidité (puce graphique intégrée) | Rendu à la demande, tuiles de 400/800 m avec niveau de détail, caméra qui reste au-dessus du plateau, résolution adaptative | On ne dessine que si l'image change, et seulement ce qui est proche. Si ça rame encore, on dessine moins de pixels. `?fps` dans l'adresse affiche un compteur. |
+| Style de la 3D | Maquette colorée : façades et toits selon l'époque, monuments modelés à la main, arbres, soleil et ombres | On se souvient mieux d'un endroit que l'on reconnaît. Tout est calculé au chargement, sauf les fenêtres, peintes pixel par pixel par le GPU : des milliers de fenêtres sans aucun sommet en plus. |
+| Fluidité (puce graphique intégrée) | Rendu à la demande, tuiles de 400 m avec niveau de détail, ombres calculées une seule fois, caméra qui reste au-dessus du plateau, résolution adaptative | On ne dessine que si l'image change, et seulement ce qui est proche. Si ça rame encore, on dessine moins de pixels. `?fps` dans l'adresse affiche un compteur. |
 | Stockage | **IndexedDB** | Stocke des `Blob` (images) et beaucoup de données. `localStorage` est limité à ~5 Mo et ne prend que du texte. |
 
 ## Principe central : une seule source de vérité
@@ -48,23 +48,40 @@ src/
   utils/image.js        redimensionnement des images          (étape 1)
   utils/geo.js          point dans polygone, rectangle englobant (étape 2)
   city3d/               chargé à la demande (import dynamique)
-    cityView.js         plateau 3D : barre d'outils, chargement, ajout de lieux par clic (étape 2)
+    cityView.js         chef d'orchestre du plateau : barre d'outils, chargement, assemblage (étape 2)
     quarters.js         liste des quartiers                    (étape 2)
     projection.js       lng/lat → mètres locaux (origine : Notre-Dame) (étape 2)
-    wfs.js              accès générique au WFS IGN (pagination, rectangle)
-    buildingsLoader.js  bâtiments d'un quartier (hauteur, étages, monuments) (étape 2)
-    contextLoader.js    rues, eau, végétation, ponts, clochers autour du quartier
-    wireframe.js        arêtes, lignes d'étage, faces ombrées (+ coordonnées de façade) (étape 2)
-    facadeMaterial.js   fenêtres, vitrines et baies d'église peintes par le GPU (shader)
-    structures.js       murs des quais, ponts (tablier, parapets), flèches, cheminées
-    ground.js           sol : chaussées, Seine, verdure, arbres, noms de rues
-    board.js            le plateau : dessus (pochoir/stencil qui découpe le sol au contour), socle, table, ombre
-    scene3d.js          scène, caméra limitée au plateau, clic sur le sol, rendu à la demande, niveau de détail (étape 2)
+    lookup.js           « qu'y a-t-il à cet endroit ? » : grille pour répondre vite
+
+    — les données —
+    wfs.js              accès générique au WFS IGN (pagination, nouvel essai si l'IGN est débordé)
+    buildingsLoader.js  bâtiments d'un quartier : hauteur, époque, matériaux, nature (étape 2)
+    contextLoader.js    tout le reste : rues, eau, végétation, ponts, rails, stades, lieux connus
+    knownPlaces.js      quels endroits connus nommer, du plus au moins important
+
+    — la maquette —
+    palette.js          toutes les couleurs de la ville
+    buildingStyle.js    époque et matériaux → couleur des murs, motif des fenêtres, forme du toit
+    wireframe.js        géométrie des bâtiments : murs, toits, cheminées, arêtes (étape 2)
+    roofs.js            forme des toits : faire reculer un contour vers l'intérieur
+    neighbours.js       quels immeubles se touchent (murs mitoyens)
+    facadeMaterial.js   fenêtres, balcons, vitrines et lucarnes peints par le GPU (shader)
+    monuments/          maquettes des monuments : index.js (la liste), kit.js (la boîte à outils)
+    structures.js       murs des quais, ponts et leurs arches, clochers des églises ordinaires
+    ground.js           sol : chaussées, allées, Seine, pelouses, rails, noms de rues
+    trees.js            arbres (une seule forme, dessinée des milliers de fois : InstancedMesh)
+    board.js            le plateau : dessus (pochoir qui découpe le sol au contour), socle, table, ombre
+
+    — la scène et ce qu'on pose dessus —
+    scene3d.js          caméra, soleil et ombres, rendu à la demande, niveau de détail, vols de caméra (étape 2)
     quality.js          résolution adaptative, compteur ?fps
-    panels.js           lieux en panneaux 3D, clic → sélection (étape 3)
-    placeBuildings.js   bâtiment de chaque lieu coloré sur le plateau (anneau au sol si hors bâtiment)
+    labels.js           noms des endroits connus, en HTML par-dessus le canvas
+    panels.js           lieux du palais : cartes et pastilles, clic → sélection (étape 3)
+    placeCard.js        dessin d'une carte (simple ou complète) dans une texture (étape 3)
+    placeBuildings.js   bâtiment de chaque lieu repeint en vert (anneau au sol si hors bâtiment)
+    streets.js          chemin à pied d'un lieu à l'autre par les vraies rues (algorithme A*)
+    routePath.js        tracé du parcours sur le plateau, et pion pendant la lecture
     training.js         mode entraînement : questions, score, encart (cityView.js masque les lieux et lit les clics)
-    placeCard.js        image + titre dessinés en texture     (étape 3)
   route/routePlayer.js  lecture du parcours, étape par étape   (étape 4)
 
 Le parcours est l'ordre de la liste des lieux (réordonnable avec ▲▼).
@@ -102,6 +119,65 @@ On l'ouvre en cliquant sur un quartier de la carte 2D (bulle « Ouvrir le platea
   le point touché, s'il est dans le quartier, devient le nouveau lieu.
 - Seuls les lieux du quartier affiché sont posés sur le plateau ; le parcours ouvre le plateau de chaque étape.
 
+### Le style « maquette »
+
+La BD TOPO donne pour chaque bâtiment un contour, une hauteur et, souvent, une date et des matériaux.
+`buildingStyle.js` en déduit son allure. La façade suit surtout l'époque :
+
+| Époque | Façade |
+|---|---|
+| avant 1840 | enduit clair, fenêtres étroites à volets |
+| 1840–1914 (haussmannien) | pierre, balcons filants, boutiques au rez-de-chaussée |
+| 1915–1945 | brique ou enduit |
+| depuis 1946 | béton ou enduit ; verre pour les tours et les bureaux |
+
+Le toit suit le matériau : zinc et ardoise donnent des combles à la Mansart avec lucarnes, la tuile un toit
+à quatre pans, le gravier une terrasse. Quand l'IGN ne dit rien, on parie sur le plus courant ; un bâtiment
+sans date prend l'époque du voisin avec qui il partage le plus de mur.
+
+- **Toits** (`roofs.js`) : le contour du bâtiment recule vers l'intérieur en montant. Les murs mitoyens ne
+  reculent pas : les toits d'une même rue forment une ligne continue. Si la forme est trop découpée, on
+  réessaie avec un contour simplifié ; en dernier recours, le toit reste plat (quelques cas sur cent,
+  surtout de petites annexes sur cour).
+- **Fenêtres** (`facadeMaterial.js`) : chaque mur porte quatre nombres (`facade` : travée, hauteur, hauteur
+  d'étage, motif). Le GPU en déduit si un pixel tombe sur une vitre, un balcon ou une vitrine.
+- **Lumière** : un soleil au sud-ouest et un ciel bleuté. Les ombres portées sont toujours là.
+- Pour changer l'ambiance, tout se passe dans `palette.js`.
+
+### Monuments
+
+La BD TOPO ne connaît d'un monument que son contour : la tour Eiffel y est un empilement de boîtes.
+Vingt-cinq monuments ont donc leur maquette, posée à la bonne place et dans le bon sens (`monuments/index.js`).
+
+Pour en ajouter un :
+
+1. écrire une fonction qui le modèle avec la boîte à outils (`kit.js` : `box`, `prism`, `dome`, `columns`…),
+   en mètres, façade tournée vers +z ;
+2. l'ajouter à la liste `MONUMENTS` avec sa position, l'orientation de sa façade (`facing`, en degrés depuis le
+   nord) et la zone où il remplace les bâtiments de l'IGN (`replaces`, largeur × profondeur).
+
+La liste `FIXES`, juste en dessous, corrige quelques erreurs de l'IGN (l'esplanade de la bibliothèque
+François-Mitterrand, par exemple, est donnée à 90 m de haut).
+
+### Noms des lieux (case « Noms »)
+
+Monuments, églises, musées, théâtres, jardins, places, stations de métro… `knownPlaces.js` les choisit et les
+classe par importance. À chaque image, `labels.js` les prend dans l'ordre et n'affiche un nom que s'il ne
+recouvre ni un autre nom, ni un de vos panneaux : en s'approchant, de plus en plus de noms apparaissent.
+
+### Vos lieux et le parcours (case « Parcours »)
+
+- **Cartes** (`panels.js`, `placeCard.js`) : le numéro et le mot, toujours à la même taille à l'écran et par-dessus
+  les immeubles. Une carte qui en gênerait une autre se relève sur son mât ; s'il n'y a pas la place, elle se
+  réduit à une pastille numérotée, qui s'ouvre au survol. Le lieu sélectionné montre sa carte complète.
+- **Bâtiment du lieu** : son toit et ses murs sont repeints en vert, directement dans la géométrie
+  (`repaint`, dans `scene3d.js`).
+- **Tracé** (`streets.js`, `routePath.js`) : un ruban suit les vraies rues d'un lieu au suivant, avec des chevrons
+  dans le sens de la marche. Il reste visible en transparence derrière les immeubles. En tirets, le parcours
+  passe par un autre quartier entre les deux.
+- Pendant « Rejouer le parcours », l'étape en cours est orange et un pion marche jusqu'au lieu.
+- Le tracé est caché pendant l'entraînement : il donnerait les réponses.
+
 ## Adresse automatique des lieux
 
 Quand on pose ou déplace un lieu, `utils/geocode.js` interroge le géocodeur inverse de la Géoplateforme IGN
@@ -112,8 +188,8 @@ ce bloc dans la section « Endroit » (`place.location`). La rue (`place.street`
 ## Apprentissage du japonais
 
 Chaque lieu porte un mot : **Titre** = le mot en français, **Notes** = sa traduction japonaise.
-Sur le plateau, le panneau affiche le mot français en grand. Quand on clique sur le lieu (sélection),
-le panneau se « retourne » à moitié : une bande sombre dévoile la traduction.
+Sur le plateau, la carte affiche le numéro et le mot français. Quand on clique sur le lieu (sélection),
+elle s'agrandit : l'image, la rue et, dans une bande sombre, la traduction.
 
 Saisie du japonais sans clavier japonais installé :
 
@@ -149,7 +225,10 @@ Le choix est retenu dans le navigateur (localStorage).
   - fichiers de l'appli, dictionnaire, quartiers : copiés dès la 1re visite ;
   - fond de carte : les zones déjà vues restent disponibles hors ligne ;
   - données des plateaux (IGN) : les quartiers déjà ouverts en ligne
-    s'ouvrent hors ligne ;
+    s'ouvrent hors ligne. Si les demandes faites à l'IGN changent (autres
+    attributs, autres couches), augmenter le numéro de `DATA` dans `sw.js` : les
+    anciennes réponses sont effacées, et chaque quartier est à rouvrir une fois
+    en ligne ;
   - adresses automatiques : nécessitent une connexion.
 - `.github/workflows/deploy.yml` : à chaque `git push` sur `main`, GitHub
   construit l'appli et la publie sur GitHub Pages
@@ -188,9 +267,11 @@ cherche un nouveau `sw.js`. S'il en trouve un, la nouvelle version s'installe et
 Case « Haute qualité » de la barre du plateau (cochée d'office sur écran tactile,
 choix retenu dans localStorage `palais-quality`). Réglages dans `QUALITY` (scene3d.js) :
 
-- **Ombres portées** des bâtiments sur le sol : un `DirectionalLight` (soleil au sud-ouest,
-  38° de hauteur, comme l'ombrage des murs) et un calque `ShadowMaterial` de la forme du
-  plateau. La carte des ombres n'est calculée qu'au chargement du quartier
-  (`shadowMap.autoUpdate = false`) : à chaque image, on ne fait que la lire.
-- Résolution plafonnée à ×2 au lieu de ×1,5 (la résolution adaptative redescend si ça rame).
-- Lignes d'étage, arbres et noms de rues visibles 1,8 fois plus loin.
+- ombres plus fines (carte des ombres de 4096 pixels de côté au lieu de 2048) ;
+- résolution plafonnée à ×2 au lieu de ×1,5 (la résolution adaptative redescend si ça rame) ;
+- cheminées, arbres et noms de rues visibles 1,8 fois plus loin.
+
+Les ombres sont calculées une seule fois par quartier (`shadowMap.autoUpdate = false`) : à chaque
+image, on ne fait que les lire. C'est pour cela qu'elles restent allumées en qualité normale.
+
+La case « Filaire » n'affiche que les arêtes des bâtiments.

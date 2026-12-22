@@ -18,10 +18,11 @@ import {
   Line, LineBasicMaterial, Mesh, MeshBasicMaterial, PlaneGeometry, ReplaceStencilOp, ShapeUtils,
   SRGBColorSpace, Vector2, Vector3,
 } from 'three';
+import { GROUND } from './palette.js';
 
 export const BOARD_COLORS = {
   table: 0xe7e1d6,
-  top: 0xebe9e3,          // même teinte que le sol des rues
+  top: GROUND.pavement,   // trottoirs et places
   stone: new Color(0xd6cdbb),
   earth: new Color(0xa3845f),
   earthDark: new Color(0x6f573e),
@@ -34,7 +35,7 @@ export const STENCIL_REF = 1;
 
 /**
  * @param {Array<{ x: number, z: number }>} outline  contour du quartier, en mètres
- * @returns {{ group: Group, top: Mesh, thickness: number, bounds: { minX, maxX, minZ, maxZ }, size: number }}
+ * @returns {{ group: Group, top: Mesh, thickness: number, bounds: { minX, maxX, minZ, maxZ }, size: number, outline: Array<{ x: number, z: number }> }}
  */
 export function buildBoard(outline) {
   const ring = cleanRing(outline);
@@ -50,16 +51,20 @@ export function buildBoard(outline) {
   const group = new Group();
   group.name = 'board';
   const top = boardTop(ring);
+  // Le trait du bas est dessiné avant le dessus : comme les couches du sol
+  // n'écrivent pas de profondeur, on le verrait sinon à travers le plateau.
+  const bottomEdge = outlineLine(ring, -thickness, BOARD_COLORS.bottomEdge);
+  bottomEdge.renderOrder = -5.5;
   group.add(
     top,
     plinth(ring, thickness),
     outlineLine(ring, 0.3, BOARD_COLORS.edge),
-    outlineLine(ring, -thickness, BOARD_COLORS.bottomEdge),
+    bottomEdge,
     table(thickness, (minX + maxX) / 2, (minZ + maxZ) / 2, size),
     shadow(ring, thickness, { minX, maxX, minZ, maxZ }),
   );
   // top : sa forme sert aussi aux ombres des bâtiments (scene3d.js)
-  return { group, top, thickness, bounds: { minX, maxX, minZ, maxZ }, size };
+  return { group, top, thickness, bounds: { minX, maxX, minZ, maxZ }, size, outline: ring };
 }
 
 /** Dessus du plateau : il colorie le sol et marque le pochoir. */
