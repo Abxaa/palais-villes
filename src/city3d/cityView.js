@@ -560,6 +560,11 @@ export async function createCityView(root, handlers) {
     /** Attend la fin du chargement en cours. Vaut true si le plateau est bien affiché. */
     ready: async () => (await currentLoad) === true && shown !== null,
     frameBoard: () => scene3d.frameBoard(),
+    overview: () => {
+      setRouteStep(null);
+      focusToken++; // un vol vers une étape encore en attente n'a plus lieu d'être
+      scene3d.overview();
+    },
     showSteps,
     goToStep,
     proposeSteps,

@@ -239,13 +239,17 @@ export function createWordGame({ setup, box, board, onStart, onEditRoute, onExit
     current = null;
     minimized = false;
     showRoute();
+    // Tout le chemin d'un coup d'œil : ensuite, la vue ne bouge plus que si vous la bougez.
+    if (steps.length > 0) board.overview();
     render();
   }
 
+  /** Dévoile un mot. Le plateau ne va pas voir son étape : ce serait une distraction, et un indice pour la suite. */
   function reveal(i) {
     if (results[i] === null) results[i] = 'shown';
-    if (steps[i]) visit(i);
-    else render();
+    current = null;
+    showRoute();
+    render();
   }
   function judge(i, result) {
     results[i] = result;
@@ -340,7 +344,8 @@ export function createWordGame({ setup, box, board, onStart, onEditRoute, onExit
           if (steps[i] && route === 'shown') hidden.append(el('small', '', steps[i].name));
           item.append(hidden);
         } else {
-          item.append(steps[i] ? stepButton(i, `${i + 1}. ${word}`) : el('span', 'wg-word', `${i + 1}. ${word}`));
+          // La partie finie, toucher un mot montre son étape sur le plateau. Pas avant.
+          item.append(steps[i] ? stepButton(i, `${i + 1}. ${word}`, phase === 'done') : el('span', 'wg-word', `${i + 1}. ${word}`));
           if (phase !== 'done') {
             const row = el('span', 'wg-judge');
             row.append(
@@ -378,9 +383,9 @@ export function createWordGame({ setup, box, board, onStart, onEditRoute, onExit
   }
   let previousPhase = null;
 
-  /** Un mot et le nom de son étape ; le toucher montre l'étape sur le plateau. */
-  function stepButton(i, text) {
-    const b = button('', () => visit(i), 'wg-step');
+  /** Un mot et le nom de son étape. canVisit : le toucher montre l'étape sur le plateau. */
+  function stepButton(i, text, canVisit = true) {
+    const b = canVisit ? button('', () => visit(i), 'wg-step') : el('div', 'wg-step is-still');
     b.append(el('span', '', text));
     // Itinéraire masqué : pendant la mémorisation, le nom n'apparaît que sur demande.
     if (route === 'shown' || phase !== 'memorize' || i === current) b.append(el('small', '', steps[i].name));

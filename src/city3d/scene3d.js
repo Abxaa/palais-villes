@@ -290,6 +290,17 @@ export function createScene3D(container) {
     invalidate();
   }
 
+  /** Revient à la vue d'ensemble, en douceur. */
+  function overview() {
+    if (!bounds || framed) return;
+    const fromTarget = controls.target.clone(), fromPos = camera.position.clone();
+    frameBoard(); // donne le point de vue d'arrivée
+    animation = {
+      start: performance.now(), duration: 900,
+      fromTarget, fromPos, toTarget: controls.target.clone(), toPos: camera.position.clone(),
+    };
+  }
+
   /**
    * On ne s'éloigne pas du plateau : le point regardé (la cible des contrôles)
    * reste au-dessus du plateau. S'il en sort, on ramène la cible et la caméra
@@ -717,6 +728,6 @@ export function createScene3D(container) {
     scene, camera, domElement: renderer.domElement,
     // Netteté maximale des textures vues de biais (au plus 8 : au-delà, rien ne se voit)
     maxAnisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
-    setCity, repaint, rotateBy, setQuality, setLayer, setWireframe, setTopInset, getTopInset: () => topInset, focusOn, flyTo, frameBoard, pickGround, pickSurface, onFrame, start, stop, invalidate,
+    setCity, repaint, rotateBy, setQuality, setLayer, setWireframe, setTopInset, getTopInset: () => topInset, focusOn, flyTo, frameBoard, overview, pickGround, pickSurface, onFrame, start, stop, invalidate,
   };
 }

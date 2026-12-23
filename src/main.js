@@ -355,6 +355,7 @@ const stepBoard = {
   proposeSteps: (count, steps) => cityView?.proposeSteps(count, steps) ?? steps,
   nameAt: (lngLat) => cityView?.nameAt(lngLat) ?? 'Étape',
   frameBoard: () => cityView?.frameBoard(),
+  overview: () => cityView?.overview(),
 };
 function clearSteps() {
   cityView?.setRouteStep(null);
