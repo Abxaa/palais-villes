@@ -111,7 +111,8 @@ export async function createCityView(root, handlers) {
         return;
       }
       // Mode ajout : on pose le lieu là où l'on a cliqué, s'il est sur le plateau.
-      const point = scene3d.pickGround(event);
+      // Sur un toit, c'est dans cet immeuble, et non au sol derrière lui.
+      const point = scene3d.pickSurface(event);
       if (!point || !currentQuarter) return;
       const { lng, lat } = toLngLat(point.x, point.z);
       if (pointInRing([lng, lat], currentQuarter.ring)) handlers.onBoardAdd({ lng, lat });
@@ -312,7 +313,7 @@ export async function createCityView(root, handlers) {
 
   /** Votre clic pendant l'entraînement : où est-il, et à quelle distance du vrai lieu ? */
   function answer(event) {
-    const point = scene3d.pickGround(event);
+    const point = scene3d.pickSurface(event);
     if (!point) return;
     const { lng, lat } = toLngLat(point.x, point.z);
     if (!pointInRing([lng, lat], currentQuarter.ring)) return; // clic hors du plateau

@@ -239,7 +239,7 @@ export function createScene3D(container) {
     level = QUALITY[name] ?? QUALITY.normal;
     quality.setMaxRatio(level.maxRatio);
     resizeShadows();
-    invalidate();
+    redraw();
   }
 
   /**
@@ -674,7 +674,7 @@ export function createScene3D(container) {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     if (framed) frameBoard(); // on garde le plateau bien cadré
-    invalidate();
+    redraw();
   }).observe(container);
 
   /** Hauteur cachée par la barre d'outils, en haut : la vue d'ensemble en tient compte. */
@@ -684,9 +684,29 @@ export function createScene3D(container) {
     if (framed) frameBoard();
   }
 
+  /** Dessine une image, là, tout de suite. */
+  function draw() {
+    needsRender = false;
+    updateDetails();
+    orientLabels();
+    updateNeedle();
+    for (const fn of frameCallbacks) fn();
+    renderer.render(scene, camera);
+  }
+  /**
+   * La taille ou la résolution vient de changer, ce qui efface l'image. On
+   * redessine sans attendre le prochain tour de boucle : l'écran clignoterait.
+   */
+  function redraw() {
+    if (running) draw();
+    invalidate();
+  }
+
   // La boucle ne tourne que lorsque la vue 3D est affichée : inutile de faire
   // chauffer le GPU pour un onglet caché.
+  let running = false;
   function start() {
+    running = true;
     needsRender = true;
     renderer.setAnimationLoop((now) => {
       if (animation) {
@@ -699,16 +719,8 @@ export function createScene3D(container) {
 
       // Rien n'a changé : on ne redessine pas. Le GPU se repose, le portable
       // chauffe moins et garde sa pleine vitesse pour quand on bouge.
-      const rendered = needsRender;
-      if (needsRender) {
-        needsRender = false;
-        updateDetails();
-        orientLabels();
-        updateNeedle();
-        for (const fn of frameCallbacks) fn();
-        renderer.render(scene, camera);
-      }
-      if (quality.tick(now, rendered)) needsRender = true;
+      if (quality.tick(now, needsRender)) needsRender = true;
+      if (needsRender) draw();
     });
   }
 
@@ -721,6 +733,7 @@ export function createScene3D(container) {
   }
 
   function stop() {
+    running = false;
     renderer.setAnimationLoop(null);
   }
 

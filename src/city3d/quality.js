@@ -41,9 +41,7 @@ export function createQuality(renderer, container) {
   let goodWindows = 0;
   let goodNeeded = 4; // mesures bonnes d'affilée exigées avant de remonter
   let lastRender = 0;
-  // Image nette à l'arrêt : null (pas en cours), 'pending' (demandée),
-  // 'sharp' (affichée à pleine résolution)
-  let rest = null;
+  let sharp = false; // la vue est arrêtée, affichée à pleine résolution
 
   const meter = new URLSearchParams(location.search).has('fps') ? createMeter(container) : null;
 
@@ -58,36 +56,35 @@ export function createQuality(renderer, container) {
       maxRatio = Math.min(window.devicePixelRatio, value);
       goodNeeded = 4;
       setRatio(maxRatio); // on repart du plus net ; si ça rame, tick() redescendra
-      rest = null;
+      sharp = false;
     },
 
     /**
-     * À appeler à chaque tour de boucle.
+     * À appeler à chaque tour de boucle, juste avant de dessiner : changer la
+     * résolution efface l'image. Si l'on ne redessinait pas dans le même tour,
+     * l'écran clignoterait à chaque départ et à chaque arrêt de la vue.
+     *
      * @param {number} now
-     * @param {boolean} rendered  une image a-t-elle été dessinée à ce tour ?
-     * @returns {boolean}  true si la résolution a changé (il faut redessiner)
+     * @param {boolean} rendering  va-t-on dessiner une image à ce tour ?
+     * @returns {boolean}  true si la résolution a changé (il faut dessiner)
      */
-    tick(now, rendered) {
+    tick(now, rendering) {
       // On ne mesure que des images dessinées à la suite. Quand rien ne bouge,
       // on ne dessine rien (rendu à la demande) : l'intervalle ne voudrait rien dire.
-      if (!rendered) {
+      if (!rendering) {
         previous = null;
         // Vue arrêtée et résolution réduite : une image nette, à pleine résolution.
-        if (rest === null && ratio < maxRatio && now - lastRender > REST_DELAY) {
+        if (!sharp && ratio < maxRatio && now - lastRender > REST_DELAY) {
           renderer.setPixelRatio(maxRatio);
-          rest = 'pending';
-          return true; // la boucle redessine
+          sharp = true;
+          return true;
         }
         return false;
       }
       lastRender = now;
-      if (rest === 'pending') {
-        rest = 'sharp'; // c'était l'image nette : on ne la mesure pas
-        return false;
-      }
-      if (rest === 'sharp') {
+      if (sharp) {
         // La vue bouge de nouveau : retour à la résolution adaptée à la fluidité.
-        rest = null;
+        sharp = false;
         renderer.setPixelRatio(ratio);
         previous = null;
         return true;

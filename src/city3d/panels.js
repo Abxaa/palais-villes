@@ -41,6 +41,10 @@ const POLE_PAWN = 58;          // … quand le pion du parcours est au pied du m
 const POLE_STEP = 22;          // de combien on relève un panneau qui en gêne un autre
 const POLE_STEPS = 6;
 const GAP = 4;                 // espace minimal entre deux panneaux
+const EDGE = 6;                // … et entre la carte sélectionnée et le bord de l'écran
+
+const FINGER = 22;             // un doigt vise mal une petite pastille : on l'accepte jusqu'à cette distance
+const SLOP = { mouse: 5, touch: 10 }; // de combien le pointeur peut bouger pendant un clic
 
 const COLORS = { frame: 0x2b2f36, selected: 0x04773b, pole: 0x04773b };
 
@@ -100,7 +104,7 @@ export function createPanelLayer(scene3d, handlers) {
       anchor, pole, board, card, frame, pin, place: null, number: 0, revealed: false, version: 0, removed: false,
       aspect: 16 / 9,
       // État affiché et état visé : le premier rejoint le second en douceur.
-      open: 0, lift: POLE, targetOpen: 1, targetLift: POLE,
+      open: 0, lift: POLE, targetOpen: 1, targetLift: POLE, shift: 0,
     };
     setPanelSize(entry, 16 / 9); // provisoire, en attendant la carte
     return entry;
@@ -237,6 +241,7 @@ export function createPanelLayer(scene3d, handlers) {
   // --- Ranger les panneaux à l'écran -------------------------------------------------
 
   const cameraUp = new Vector3();
+  const cameraRight = new Vector3();
   const point = new Vector3();
   let lastFrame = 0;
 
@@ -301,7 +306,12 @@ export function createPanelLayer(scene3d, handlers) {
       if (lift === null) lift = findRoom(entry, PIN_SIZE, PIN_SIZE, 0, 3, 8, 16) ?? 8;
       entry.targetLift = lift;
       const [bw, bh] = entry.targetOpen ? [w, h] : [PIN_SIZE, PIN_SIZE];
-      rects.push({ left: entry.sx - bw / 2, right: entry.sx + bw / 2, top: entry.sy - lift - bh, bottom: entry.sy - lift });
+      // Près du bord de l'écran, la carte sélectionnée se décale sur son mât pour rester entière.
+      const slack = w / 2 - 14; // le mât reste sous la carte
+      const wish = Math.max(EDGE - (entry.sx - w / 2), 0) - Math.max(entry.sx + w / 2 - (width - EDGE), 0);
+      entry.shift = entry.first === 2 ? Math.max(-slack, Math.min(slack, wish)) : 0;
+      const middle = entry.sx + entry.shift;
+      rects.push({ left: middle - bw / 2, right: middle + bw / 2, top: entry.sy - lift - bh, bottom: entry.sy - lift });
     }
 
     // 3. Ordre de dessin : les plus proches par-dessus, le lieu sélectionné tout en haut
@@ -328,7 +338,8 @@ export function createPanelLayer(scene3d, handlers) {
   /** Fait un pas (de 0 à 1) vers la position visée. Renvoie true quand tout est en place. */
   function animate(step) {
     let settled = true;
-    cameraUp.setFromMatrixColumn(camera.matrixWorld, 1); // le haut de l'écran
+    cameraUp.setFromMatrixColumn(camera.matrixWorld, 1);    // le haut de l'écran
+    cameraRight.setFromMatrixColumn(camera.matrixWorld, 0); // sa droite
     for (const entry of entries.values()) {
       if (!entry.anchor.visible || !(entry.depth >= 1)) continue;
       for (const [value, target, tolerance] of [['open', 'targetOpen', 0.01], ['lift', 'targetLift', 0.5]]) {
@@ -344,7 +355,7 @@ export function createPanelLayer(scene3d, handlers) {
       // Le panneau prend l'orientation de la caméra : il est toujours vu de
       // face, comme une carte à jouer que l'on tendrait vers le joueur.
       board.quaternion.copy(camera.quaternion);
-      board.position.copy(cameraUp).multiplyScalar(lift);
+      board.position.copy(cameraUp).multiplyScalar(lift).addScaledVector(cameraRight, entry.shift * perPixel);
       board.scale.setScalar(Math.max(1e-4, entry.pixels * perPixel * open));
       board.visible = open > 0.02;
       pin.quaternion.copy(camera.quaternion);
@@ -379,17 +390,40 @@ export function createPanelLayer(scene3d, handlers) {
     // Les panneaux sont dessinés par ordre (renderOrder), pas par profondeur :
     // celui qu'on a cliqué est celui qui est dessiné en dernier.
     hits.sort((a, b) => b.object.renderOrder - a.object.renderOrder);
-    return hits[0]?.object.userData.placeId ?? null;
+    const hit = hits[0]?.object.userData.placeId ?? null;
+    return hit === null && event.pointerType === 'touch' ? pinNear(event.clientX - rect.left, event.clientY - rect.top) : hit;
+  }
+
+  /** La pastille la plus proche du doigt, à moins de FINGER pixels. */
+  function pinNear(x, y) {
+    let best = null;
+    for (const entry of entries.values()) {
+      if (!entry.anchor.visible || entry.targetOpen || !(entry.depth >= 1)) continue;
+      const d = Math.hypot(entry.sx - x, entry.sy - entry.targetLift - PIN_SIZE / 2 - y);
+      if (d < FINGER && (!best || d < best.d)) best = { d, id: entry.place.id };
+    }
+    return best?.id ?? null;
   }
 
   // On distingue un clic d'un glisser, qui sert à déplacer la vue : le
-  // pointeur doit avoir peu bougé entre l'appui et le relâchement.
+  // pointeur doit avoir peu bougé entre l'appui et le relâchement. Et avec
+  // deux doigts, on zoome ou on pivote : ce n'est jamais un clic.
   let down = null;
+  const pressed = new Set(); // doigts posés sur le plateau
   domElement.addEventListener('pointerdown', (e) => {
-    down = { x: e.clientX, y: e.clientY };
+    if (e.isPrimary) pressed.clear(); // premier doigt d'un nouveau geste
+    pressed.add(e.pointerId);
+    down = pressed.size === 1 ? { x: e.clientX, y: e.clientY } : null;
+  });
+  domElement.addEventListener('pointercancel', (e) => {
+    pressed.delete(e.pointerId);
+    down = null;
   });
   domElement.addEventListener('pointerup', (e) => {
-    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+    pressed.delete(e.pointerId);
+    const slop = e.pointerType === 'touch' ? SLOP.touch : SLOP.mouse;
+    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > slop) return;
+    down = null;
     // id vaut null pour un clic dans le vide : on désélectionne, comme sur la carte 2D.
     handlers.onPlaceClick(placeAt(e), e);
   });

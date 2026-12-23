@@ -70,8 +70,13 @@ self.addEventListener('fetch', (event) => {
   // Le reste (géocodage…) passe directement par le réseau.
 });
 
+// Une réponse peut porter l'en-tête « Vary », qui la réserve à des demandes
+// semblables à la première. Nos fichiers sont les mêmes pour tout le monde : on
+// l'ignore, sinon une copie bien présente pourrait ne pas être retrouvée.
+const ANY = { ignoreVary: true };
+
 async function cacheFirst(request, cacheName) {
-  const cached = await caches.match(request, { ignoreSearch: true });
+  const cached = await caches.match(request, { ...ANY, ignoreSearch: true });
   if (cached) return cached;
   const response = await fetch(request);
   if (response.ok) (await caches.open(cacheName)).put(request, response.clone());
@@ -84,7 +89,7 @@ async function networkFirst(request, cacheName, fallbackUrl, options) {
     if (response.ok) (await caches.open(cacheName)).put(fallbackUrl ?? request, response.clone());
     return response;
   } catch (err) {
-    const cached = await caches.match(fallbackUrl ?? request);
+    const cached = await caches.match(fallbackUrl ?? request, ANY);
     if (cached) return cached;
     throw err;
   }
@@ -92,7 +97,7 @@ async function networkFirst(request, cacheName, fallbackUrl, options) {
 
 async function staleWhileRevalidate(event, request, cacheName) {
   const cache = await caches.open(cacheName);
-  const cached = await cache.match(request);
+  const cached = await cache.match(request, ANY);
   const update = fetch(request)
     .then(async (response) => {
       if (response.ok) {
