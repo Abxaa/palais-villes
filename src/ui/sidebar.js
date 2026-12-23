@@ -204,8 +204,17 @@ export function createSidebar(root, handlers) {
     saveStatus.classList.toggle('is-error', status === 'error' || status === 'unavailable');
   }
 
+  let hasItineraries = false; // il y a aussi des itinéraires à exporter
+  let placeCount = 0;
+  const renderExport = () => { exportBtn.disabled = placeCount === 0 && !hasItineraries; };
+  function setHasItineraries(yes) {
+    hasItineraries = yes;
+    renderExport();
+  }
+
   function render({ places, selectedId }) {
-    exportBtn.disabled = places.length === 0;
+    placeCount = places.length;
+    renderExport();
     deleteAllBtn.disabled = places.length === 0;
     renderList(places, selectedId);
     renderEditor(places.find((p) => p.id === selectedId) ?? null);
@@ -222,5 +231,5 @@ export function createSidebar(root, handlers) {
     titleInput.select();
   }
 
-  return { render, renderRoute, setAddMode, setSaveStatus, focusTitle };
+  return { render, renderRoute, setAddMode, setSaveStatus, setHasItineraries, focusTitle };
 }

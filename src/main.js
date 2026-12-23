@@ -18,6 +18,8 @@ import { exportPalace, parsePalaceFile, ImportError } from './storage/exportImpo
 import { describeLocation } from './utils/geocode.js';
 import { loadQuarters, findQuarterAt } from './city3d/quarters.js';
 import { createWordGame } from './game/wordGame.js';
+import * as itineraries from './itinerary/itineraries.js';
+import { createItineraryEditor } from './itinerary/editor.js';
 
 // --- Hors ligne ----------------------------------------------------------------------
 //
@@ -223,29 +225,38 @@ const sidebar = createSidebar(document.getElementById('sidebar'), {
   },
   async onExport() {
     try {
-      await exportPalace(store.getState().places);
+      await exportPalace(store.getState().places, itineraries.all());
     } catch (err) {
       console.error(err);
       alert('L’export a échoué.');
     }
   },
   async onImportFile(file) {
-    let records;
+    let records, routes;
     try {
-      records = await parsePalaceFile(file);
+      ({ places: records, itineraries: routes } = await parsePalaceFile(file));
     } catch (err) {
       if (!(err instanceof ImportError)) console.error(err);
       alert(`Import impossible : ${err instanceof ImportError ? err.message : 'erreur inattendue.'}`);
       return;
     }
     const current = store.getState().places.length;
-    if (current > 0) {
+    const replaced = Object.keys(routes).filter((code) => itineraries.get(Number(code)).length > 0).length;
+    if (replaced > 0 && !confirm(`Le fichier contient un itinéraire pour ${replaced} quartier(s) où vous en avez déjà un. Les remplacer ?`)) return;
+    if (records.length > 0 && current > 0) {
       const ok = confirm(
         `Remplacer vos ${current} lieu(x) par les ${records.length} lieu(x) du fichier ?\n\n` +
           'Les lieux actuels seront effacés. Exportez-les d’abord si vous voulez les garder.',
       );
       if (!ok) return;
     }
+    try {
+      await itineraries.merge(routes);
+    } catch (err) {
+      console.error(err);
+      alert('Les itinéraires n’ont pas pu être enregistrés dans ce navigateur.');
+    }
+    if (records.length === 0) return; // un fichier sans lieux ne doit pas effacer les vôtres
     store.replaceAll(records); // l'autosave enregistre le nouveau contenu, le parcours s'arrête de lui-même
     mapView.fitPlaces(store.getState().places);
   },
@@ -323,21 +334,55 @@ function onTrainingChange(active) {
 // --- Entraînement « liste de mots » ------------------------------------------------
 //
 // Le plateau du secteur choisi s'ouvre, vide (vos lieux sont masqués), et le
-// panneau de gauche se replie pour laisser toute la place au quartier.
+// panneau de gauche se replie pour laisser toute la place au quartier. Les
+// étapes de l'itinéraire du quartier peuvent y être affichées.
+
+/** Ouvre un quartier en plein écran. Vaut true quand le plateau est affiché. */
+async function openBoard(quarter, { wait = true } = {}) {
+  if (addMode) setAddMode(false);
+  player.stop();
+  store.selectPlace(null);
+  cityView?.stopTraining();
+  setGameLayout(true);
+  await setView('3d', { quarterCode: quarter.code });
+  return !wait || (await cityView?.ready()) === true;
+}
+
+// Les étapes passent par la vue 3D, qui n'est chargée qu'à la première ouverture.
+const stepBoard = {
+  showSteps: (options) => cityView?.showSteps(options),
+  goToStep: (id, options) => cityView?.goToStep(id, options),
+  proposeSteps: (count, steps) => cityView?.proposeSteps(count, steps) ?? steps,
+  nameAt: (lngLat) => cityView?.nameAt(lngLat) ?? 'Étape',
+  frameBoard: () => cityView?.frameBoard(),
+};
+function clearSteps() {
+  cityView?.setRouteStep(null);
+  cityView?.showSteps(null);
+}
+
+const itineraryEditor = createItineraryEditor({
+  box: document.getElementById('itinerary'),
+  board: stepBoard,
+  onOpen: (quarter) => openBoard(quarter),
+  onClose() {
+    clearSteps();
+    setGameLayout(false);
+  },
+});
 
 const wordGame = createWordGame({
   setup: document.getElementById('word-game-setup'),
   box: document.getElementById('word-game'),
-  async onStart(quarter) {
-    if (addMode) setAddMode(false);
-    player.stop();
-    store.selectPlace(null);
-    cityView?.stopTraining();
-    setGameLayout(true);
-    await setView('3d', { quarterCode: quarter.code });
-    cityView?.setPlacesHidden(true);
+  board: stepBoard,
+  onEditRoute: (quarter, options) => itineraryEditor.open(quarter, options),
+  async onStart(quarter, options) {
+    const ok = await openBoard(quarter, options);
+    if (wordGame.isActive()) cityView?.setPlacesHidden(true);
+    return ok;
   },
   onExit() {
+    clearSteps();
     cityView?.setPlacesHidden(false);
     setGameLayout(false);
   },
@@ -404,6 +449,7 @@ async function setView(view, { quarterCode = null } = {}) {
       document.getElementById('status3d').textContent = 'Impossible d’initialiser la vue 3D.';
     }
   } else {
+    itineraryEditor.close();
     cityView?.hide();
   }
 }
@@ -412,7 +458,8 @@ async function setView(view, { quarterCode = null } = {}) {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (cityView?.isTraining()) cityView.stopTraining();
+    if (itineraryEditor.isActive()) itineraryEditor.escape();
+    else if (cityView?.isTraining()) cityView.stopTraining();
     else if (addMode) setAddMode(false);
     else if (player.isActive()) player.stop();
     return;
@@ -472,6 +519,11 @@ try {
   autosave.onChange(store.getState());
   if (!autosave.hasPendingChanges()) sidebar.setSaveStatus('saved');
   if (loaded.length > 0) mapView.fitPlaces(loaded);
+  itineraries.subscribe(() => {
+    sidebar.setHasItineraries(Object.keys(itineraries.all()).length > 0);
+    db.requestPersistence();
+  });
+  await itineraries.load();
 } catch (err) {
   console.error('Stockage local indisponible', err);
   sidebar.setSaveStatus('unavailable');

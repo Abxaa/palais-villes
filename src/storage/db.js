@@ -12,6 +12,7 @@
 // Organisation de la base « palais-villes » :
 //   magasin « places » : un enregistrement par lieu, clé = id
 //   magasin « meta »   : « order » = liste des id, c'est-à-dire l'ordre du parcours
+//                        « itineraries » = { code du quartier: étapes } (entraînement)
 //
 // Les données restent dans CE navigateur, sur CET ordinateur. Elles sont
 // effacées si l'on vide les données du site. L'export JSON sert de sauvegarde.
@@ -106,6 +107,19 @@ export async function saveChanges({ put = [], remove = [], order = null }) {
   for (const record of put) store.put(record);
   for (const id of remove) store.delete(id);
   if (order) tx.objectStore('meta').put(order, 'order');
+  await transactionDone(tx);
+}
+
+/** Les itinéraires d'entraînement : { code du quartier: [{ id, name, lng, lat }] }. */
+export async function loadItineraries() {
+  const db = await getDb();
+  return (await request(db.transaction('meta', 'readonly').objectStore('meta').get('itineraries'))) ?? {};
+}
+
+export async function saveItineraries(itineraries) {
+  const db = await getDb();
+  const tx = db.transaction('meta', 'readwrite');
+  tx.objectStore('meta').put(itineraries, 'itineraries');
   await transactionDone(tx);
 }
 

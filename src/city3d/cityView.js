@@ -28,6 +28,7 @@ import { createLabelLayer } from './labels.js';
 import { createStreets } from './streets.js';
 import { createRoutePath } from './routePath.js';
 import { createTraining } from './training.js';
+import { createPlanner } from '../itinerary/planner.js';
 import {
   BufferGeometry, DoubleSide, Group, Line, LineBasicMaterial, Mesh, MeshBasicMaterial, RingGeometry,
 } from 'three';
@@ -93,6 +94,13 @@ export async function createCityView(root, handlers) {
 
   const panels = createPanelLayer(scene3d, {
     onPlaceClick(id, event) {
+      if (guide) {
+        // Étapes d'un itinéraire : celui qui les affiche décide quoi faire du clic.
+        const point = id === null ? scene3d.pickSurface(event) : null;
+        const onBoard = point && shown?.inside(point.x, point.z);
+        guide.onTap?.(id, onBoard ? toLngLat(point.x, point.z) : null);
+        return;
+      }
       if (training.isActive()) {
         // Entraînement : un clic sur le plateau est votre réponse.
         if (training.isGuessing()) answer(event);
@@ -128,11 +136,13 @@ export async function createCityView(root, handlers) {
   // On les recalcule quand un lieu est ajouté, déplacé, réordonné ou supprimé,
   // ou quand on change de quartier. Pas à chaque frappe dans un titre : les
   // « clés » ne contiennent que ce qui change le dessin.
-  let shown = null;         // plateau affiché : { parts, inside, buildingAt, roofAt, roads, streets }
+  let shown = null;         // plateau affiché : { parts, inside, outline, buildingAt, roofAt, roads, known, streets, planner }
   let places = [];
   let highlightKey = null;
   let routeKey = null;
   let placesHidden = false; // plateau vide (entraînement « liste de mots »)
+  let state = { places: [], selectedId: null }; // dernier état reçu du store
+  let guide = null;         // étapes d'itinéraire affichées à la place de vos lieux (voir showSteps)
 
   const route = createRoutePath(scene3d);
   let routeStep = null;     // pendant la lecture du parcours : id du lieu de l'étape en cours
@@ -140,6 +150,7 @@ export async function createCityView(root, handlers) {
 
   /** Le lieu est-il visible sur le plateau ? (pendant l'entraînement : seulement s'il est dévoilé) */
   function isShown(place) {
+    if (guide) return !guide.shownIds || guide.shownIds.has(place.id);
     if (placesHidden) return false;
     if (!currentQuarter || !pointInRing([place.lng, place.lat], currentQuarter.ring)) return false;
     return !training.isActive() || training.revealedIds().has(place.id);
@@ -148,23 +159,26 @@ export async function createCityView(root, handlers) {
   function refreshBoard() {
     if (!shown || !currentQuarter) return;
     // number : le rang du lieu dans le parcours entier, tous quartiers confondus
-    const onBoard = places.map((place, i) => ({ ...place, number: i + 1 })).filter(isShown);
+    const onBoard = (guide?.steps ?? places).map((place, i) => ({ ...place, number: i + 1 })).filter(isShown);
 
-    const key = `${currentQuarter.code}|${onBoard.map((p) => `${p.id}:${p.lng}:${p.lat}`).sort().join(',')}`;
+    const key = `${currentQuarter.code}|${guide?.selectedId}|${onBoard.map((p) => `${p.id}:${p.lng}:${p.lat}`).sort().join(',')}`;
     if (key !== highlightKey) {
       highlightKey = key;
       const { parts, rings } = findPlaceBuildings(onBoard, shown.buildingAt, shown.parts);
-      scene3d.repaint(parts, PLACE_PAINT);
+      // Une étape doit se reconnaître : on garde ses vraies couleurs, sauf à celle qu'on regarde.
+      const painted = guide
+        ? findPlaceBuildings(onBoard.filter((p) => p.id === guide.selectedId), shown.buildingAt, shown.parts).parts
+        : parts;
+      scene3d.repaint(painted, PLACE_PAINT);
       scene3d.setLayer('rings', rings);
     }
 
     // Le tracé donnerait les réponses de l'entraînement : on le cache alors.
-    const withRoute = routeBox.checked && !training.isActive() && !placesHidden;
+    const withRoute = guide ? !guide.shownIds : routeBox.checked && !training.isActive() && !placesHidden;
     const newRouteKey = withRoute && `${currentQuarter.code}|${onBoard.map((p) => `${p.number}:${p.id}:${p.lng}:${p.lat}`).join(',')}`;
     if (newRouteKey !== routeKey) {
       routeKey = newRouteKey;
-      shown.streets ??= createStreets(shown.roads, shown.inside);
-      route.show(withRoute ? onBoard : [], shown.streets);
+      route.show(withRoute ? onBoard : [], streetsOnBoard());
       route.play(routeStep);
     }
   }
@@ -177,10 +191,76 @@ export async function createCityView(root, handlers) {
     route.play(id);
   }
 
-  function renderPlaces(state) {
-    panels.render(state);
-    places = state.places;
+  /** Le réseau des rues n'est construit que si l'on en a besoin. */
+  const streetsOnBoard = () => (shown.streets ??= createStreets(shown.roads, shown.inside));
+
+  function renderPlaces(next) {
+    state = next;
+    places = next.places;
+    draw();
+  }
+
+  function draw() {
+    panels.render(guide ? { places: guide.steps, selectedId: guide.selectedId } : state);
     refreshBoard();
+  }
+
+  // --- Étapes d'un itinéraire (entraînement « liste de mots ») -------------------------
+  //
+  // Elles s'affichent comme vos lieux : mêmes cartes, même tracé par les rues.
+  // Pendant ce temps, vos lieux à vous sont masqués.
+
+  /**
+   * @param {{
+   *   steps: Array<{ id: string, name: string, lng: number, lat: number }>,
+   *   selectedId?: string | null,
+   *   shownIds?: Set<string> | null,  // null : toutes les étapes, avec le tracé
+   *   words?: Map<string, string>,    // mot à montrer sur la carte de l'étape sélectionnée
+   *   onTap?: (id: string | null, lngLat: { lng: number, lat: number } | null) => void,
+   * } | null} next  null : on revient à vos lieux
+   */
+  function showSteps(next) {
+    if (next) {
+      training.stop();
+      setAddMode(false);
+    }
+    guide = next && {
+      ...next,
+      selectedId: next.selectedId ?? null,
+      steps: next.steps.map((step) => ({
+        id: step.id, lng: step.lng, lat: step.lat, title: step.name, notes: next.words?.get(step.id) ?? '',
+        street: null, image: null, isStep: true,
+      })),
+    };
+    select.disabled = guide !== null; // les étapes sont celles de ce quartier
+    names.setMuted(new Set(guide?.steps.filter(isShown).map((step) => step.title.replace(/^Métro /, ''))));
+    draw();
+    panels.setBoardFilter(isShown);
+  }
+
+  /** Va voir une étape. walk : le pion y marche depuis la précédente. */
+  function goToStep(id, { walk = false } = {}) {
+    const i = guide?.steps.findIndex((step) => step.id === id) ?? -1;
+    setRouteStep(walk && i > 0 ? id : null);
+    if (i !== -1) focusPlace(guide.steps[i], { route: true, from: guide.steps[i - 1] ?? null });
+  }
+
+  /** Celui qui propose des étapes et les nomme, pour le quartier affiché. */
+  function planner() {
+    if (!shown) return null;
+    shown.planner ??= createPlanner({ ...shown, toLocal, streets: streetsOnBoard() });
+    return shown.planner;
+  }
+
+  /** Complète un itinéraire jusqu'à `count` étapes. Renvoie { name, lng, lat }, ou l'étape d'origine si elle existait. */
+  function proposeSteps(count, steps = []) {
+    const known = steps.map((step) => ({ ...toLocal(step.lng, step.lat), name: step.name }));
+    return (planner()?.propose(count, known) ?? known).map(({ name, x, z }, i) => steps[i] ?? { name, ...toLngLat(x, z) });
+  }
+
+  function nameAt({ lng, lat }) {
+    const { x, z } = toLocal(lng, lat);
+    return planner()?.nameAt(x, z) ?? 'Étape';
   }
 
   // --- Entraînement --------------------------------------------------------------
@@ -214,7 +294,7 @@ export async function createCityView(root, handlers) {
   }
 
   trainBtn.addEventListener('click', () => {
-    if (training.isActive() || placesHidden) return;
+    if (training.isActive() || placesHidden || guide) return;
     if (!currentQuarter || !shown) return;
     const inQuarter = places.filter((p) => pointInRing([p.lng, p.lat], currentQuarter.ring));
     if (inQuarter.length === 0) {
@@ -362,12 +442,13 @@ export async function createCityView(root, handlers) {
 
       // Hauteur du toit à cet endroit : pour y planter le mât d'un lieu, ou y accrocher un nom
       const roofAt = (x, z) => parts.get(buildingAt(x, z))?.top ?? 0;
-      shown = { parts, inside, buildingAt, roofAt, roads: context.roads, streets: null };
+      const known = namesOn(context.known, models, inside, roofAt);
+      shown = { parts, inside, outline, buildingAt, roofAt, roads: context.roads, known, streets: null, planner: null };
       highlightKey = null;
       routeKey = null;
       panels.setHeights(roofAt);
       panels.setBoardFilter(isShown);
-      names.setPlaces(namesOn(context.known, models, inside, roofAt));
+      names.setPlaces(known);
       refreshBoard();
       setStatus(`${quarter.name} (${arrLabel(quarter.arrondissement)}) · ${fmt(buildings.length)} bâtiments`);
       return true;
@@ -391,7 +472,8 @@ export async function createCityView(root, handlers) {
    */
   async function focusPlace(place, { route = false, from = null } = {}) {
     const token = ++focusToken;
-    const quarter = findQuarterAt(quarters, place.lng, place.lat);
+    // Une étape est toujours sur le plateau affiché, même tout au bord.
+    const quarter = guide ? null : findQuarterAt(quarters, place.lng, place.lat);
     if (quarter && quarter.code !== currentQuarter?.code) {
       const ok = await showQuarter(quarter.code);
       // Échec, autre quartier choisi entre-temps, ou nouvelle demande plus récente
@@ -435,7 +517,9 @@ export async function createCityView(root, handlers) {
    *   main dans la liste n'est pas remplacé.
    */
   function show(mapCenter, code = null) {
-    if (code !== null) {
+    if (guide) {
+      // Des étapes sont affichées : on reste sur leur quartier.
+    } else if (code !== null) {
       if (code !== currentQuarter?.code) showQuarter(code);
       else scene3d.frameBoard(); // même plateau : on recadre la vue d'ensemble
     } else {
@@ -473,6 +557,13 @@ export async function createCityView(root, handlers) {
     isTraining: () => training.isActive(),
     renderPlaces,
     setRouteStep,
+    /** Attend la fin du chargement en cours. Vaut true si le plateau est bien affiché. */
+    ready: async () => (await currentLoad) === true && shown !== null,
+    frameBoard: () => scene3d.frameBoard(),
+    showSteps,
+    goToStep,
+    proposeSteps,
+    nameAt,
   };
 }
 
@@ -481,7 +572,7 @@ export async function createCityView(root, handlers) {
  * la BD TOPO, du plus au moins important.
  */
 function namesOn(known, models, inside, roofAt) {
-  const monuments = models.filter((m) => m.name).map((m) => ({ name: m.name, kind: 'landmark', x: m.x, y: m.top, z: m.z }));
+  const monuments = models.filter((m) => m.name).map((m) => ({ name: m.name, kind: 'landmark', rank: 1, x: m.x, y: m.top, z: m.z }));
   const others = [];
   for (const place of known) {
     const { x, z } = toLocal(place.lng, place.lat);
@@ -489,7 +580,7 @@ function namesOn(known, models, inside, roofAt) {
     // La cathédrale porte déjà son nom : pas besoin de celui de la BD TOPO en double.
     const twin = place.kind !== 'metro' && models.some((m) => m.name && Math.hypot(m.x - x, m.z - z) < (m.replaces ? Math.max(28, m.replaces[0] / 2) : 28));
     if (twin && place.kind !== 'square' && place.kind !== 'park') continue;
-    others.push({ name: place.name, kind: place.kind, x, y: roofAt(x, z) + 1, z });
+    others.push({ name: place.name, kind: place.kind, rank: place.rank, x, y: roofAt(x, z) + 1, z });
   }
   return [...monuments, ...others];
 }

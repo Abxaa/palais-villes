@@ -84,6 +84,11 @@ src/
     training.js         mode entraînement : questions, score, encart (cityView.js masque les lieux et lit les clics)
   route/routePlayer.js  lecture du parcours, étape par étape   (étape 4)
 
+  itinerary/planner.js      propose les étapes d'un quartier et les range en un chemin court
+  itinerary/itineraries.js  un itinéraire par quartier, gardé dans IndexedDB
+  itinerary/editor.js       écran de réglage : parcourir, ajouter, déplacer, renommer, supprimer
+  ui/dom.js                 raccourcis el() et button()
+
 Le parcours est l'ordre de la liste des lieux (réordonnable avec ▲▼).
   storage/db.js         IndexedDB : magasins « places » et « meta » (ordre)  (étape 5)
   storage/autosave.js   abonné au store, n'écrit que les changements, regroupés (500 ms) (étape 5)
@@ -235,6 +240,24 @@ Le choix est retenu dans le navigateur (localStorage).
   (`https://<compte>.github.io/palais-villes/`).
 - `vite.config.js` : `base` vaut `/palais-villes/` pour le build et le preview,
   `/` pour `npm run dev`.
+
+## Itinéraires d'entraînement
+
+La méthode des lieux demande un chemin toujours identique. Chaque quartier a donc son itinéraire : une liste
+d'étapes `{ id, name, lng, lat }`, dans l'ordre, séparée de vos lieux. Le mot n° 7 va à l'étape n° 7.
+
+- **Proposition** (`planner.js`) : on prend les endroits du plus au moins connu, assez loin les uns des autres,
+  puis des rues s'il en manque. On cherche ensuite le chemin à pied le plus court qui les relie (premier essai
+  « toujours au plus proche », puis améliorations successives). Aucun hasard : la proposition est toujours la même.
+- **Prolonger ne change jamais les étapes déjà là** : les nouvelles s'ajoutent à la fin. 10 mots utilisent les
+  10 premières étapes, 20 mots les 20 premières.
+- **Affichage** (`showSteps`, dans `cityView.js`) : les étapes prennent la place de vos lieux et passent par les
+  mêmes cartes et le même tracé. Seul le bâtiment de l'étape regardée est peint en vert.
+- **Toucher un toit** (`pickSurface`, dans `scene3d.js`) donne un point de cet immeuble, et non le sol derrière lui.
+- **Sauvegarde** : IndexedDB, magasin `meta`, clé `itineraries`. Ils sont aussi dans l'export JSON.
+
+Pendant la partie, le réglage « Itinéraire » choisit : étapes visibles, masquées (une étape n'apparaît que si l'on
+touche son mot) ou sans itinéraire (plateau vide).
 
 ## Entraînement « liste de mots »
 

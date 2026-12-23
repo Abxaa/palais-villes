@@ -448,6 +448,22 @@ export function createScene3D(container) {
     return hit ? { x: hit.x, z: hit.z } : null;
   }
 
+  /**
+   * Le point visé, bâtiments compris : si l'on touche un toit ou une façade, on
+   * obtient un point de cet immeuble, et non le sol caché derrière lui.
+   */
+  function pickSurface(event) {
+    const ground = pickGround(event); // règle aussi le raycaster sur le pixel touché
+    if (wireframe) return ground;     // vue filaire : on voit le sol à travers les murs
+    const hit = raycaster.intersectObjects(tiles.map((tile) => tile.faces), false)[0];
+    if (!hit) return ground;
+    // Un mètre plus loin dans la direction du regard : sur une façade, le point
+    // serait sinon juste à la limite de l'immeuble.
+    const { x, z } = raycaster.ray.direction;
+    const length = Math.hypot(x, z) || 1;
+    return { x: hit.point.x + x / length, z: hit.point.z + z / length };
+  }
+
   // --- Vols de caméra animés -------------------------------------------------
   //
   // On fait glisser à la fois la cible (le point regardé) et la caméra.
@@ -701,6 +717,6 @@ export function createScene3D(container) {
     scene, camera, domElement: renderer.domElement,
     // Netteté maximale des textures vues de biais (au plus 8 : au-delà, rien ne se voit)
     maxAnisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
-    setCity, repaint, rotateBy, setQuality, setLayer, setWireframe, setTopInset, getTopInset: () => topInset, focusOn, flyTo, frameBoard, pickGround, onFrame, start, stop, invalidate,
+    setCity, repaint, rotateBy, setQuality, setLayer, setWireframe, setTopInset, getTopInset: () => topInset, focusOn, flyTo, frameBoard, pickGround, pickSurface, onFrame, start, stop, invalidate,
   };
 }

@@ -1,9 +1,11 @@
 // Dessine la « carte » d'un lieu dans un <canvas>. Ce canvas devient ensuite
 // la texture du panneau 3D.
 //
-// Une carte existe en deux versions :
+// Une carte existe en trois versions :
 //   - simple : le numéro et le mot, en gros (et l'image, s'il y en a une).
 //     C'est celle qu'on voit sur le plateau, petite : seul l'essentiel y tient ;
+//   - étape d'itinéraire (entraînement) : le numéro et l'endroit, puis, quand
+//     elle est sélectionnée, le mot qu'on y dépose ;
 //   - complète : l'image ou le mot, une bande avec le numéro, le titre et la
 //     rue, puis la traduction. C'est celle du lieu sélectionné, plus grande.
 //
@@ -48,13 +50,15 @@ function getBitmap(blob) {
 }
 
 /**
- * @param {{ title: string, notes: string, street?: string | null, image: { blob: Blob } | null }} place
+ * @param {{ title: string, notes: string, street?: string | null, image: { blob: Blob } | null, isStep?: boolean }} place
+ *   isStep : c'est une étape d'itinéraire ; notes contient alors le mot à y déposer
  * @param {number} number  numéro affiché (position dans la liste)
  * @param {{ revealed?: boolean }} options  revealed : la carte complète, avec la traduction (les notes)
  * @returns {Promise<HTMLCanvasElement>}
  */
 export async function drawPlaceCard(place, number, { revealed = false } = {}) {
   const bitmap = place.image ? await getBitmap(place.image.blob) : null;
+  if (place.isStep) return drawSimple(place, number, null, revealed ? place.notes : '');
   return revealed ? drawFull(place, number, bitmap) : drawSimple(place, number, bitmap);
 }
 
@@ -70,11 +74,11 @@ function createCard(height) {
 /** Hauteur de l'image, si on lui donne toute la largeur de la carte. */
 const imageHeight = (bitmap, max) => clamp(Math.round((W * bitmap.height) / bitmap.width), MIN_IMAGE_H, max);
 
-/** Carte simple : le numéro et le mot, lisibles de loin. */
-function drawSimple(place, number, bitmap) {
+/** Carte simple : le numéro et le mot, lisibles de loin. below : texte d'une bande sombre, dessous. */
+function drawSimple(place, number, bitmap, below = '') {
   const imageH = bitmap ? imageHeight(bitmap, TAG_IMAGE_H) : 0;
   const barH = bitmap ? TAG_BAR : TAG;
-  const { canvas, ctx } = createCard(imageH + barH);
+  const { canvas, ctx } = createCard(imageH + barH + (below ? TAG : 0));
   if (bitmap) drawCover(ctx, bitmap, W, imageH);
 
   // Avec une image, la bande est blanche ; sans image, elle est toute la carte, verte.
@@ -83,6 +87,12 @@ function drawSimple(place, number, bitmap) {
   drawNumber(ctx, number, barH / 2, imageH + barH / 2, barH * 0.36, bitmap ? COLORS.accent : '#ffffff', bitmap ? '#ffffff' : COLORS.accent);
   ctx.fillStyle = bitmap ? COLORS.text : '#ffffff';
   drawWord(ctx, place.title || '(sans titre)', barH - 4, imageH, W - barH - 14, barH, 88);
+  if (below) {
+    ctx.fillStyle = COLORS.back;
+    ctx.fillRect(0, imageH + barH, W, TAG);
+    ctx.fillStyle = '#ffffff';
+    drawWord(ctx, below, 20, imageH + barH, W - 40, TAG, 92);
+  }
   return canvas;
 }
 
@@ -160,12 +170,17 @@ function drawNumber(ctx, number, x, y, radius, background, color) {
 
 /**
  * Écrit un mot aussi grand que possible dans un rectangle, centré. Un titre de
- * plusieurs mots passe sur deux lignes si cela permet de l'écrire plus gros.
+ * plusieurs mots passe sur deux ou trois lignes si cela permet de l'écrire plus gros.
  */
 function drawWord(ctx, word, x, y, width, height, maxSize) {
   const MIN_SIZE = 34, LINE = 1.1; // LINE : hauteur d'une ligne, en part de la taille du texte
-  const spaces = [...word.matchAll(/\s+/g)];
-  const candidates = [[word], ...spaces.map((m) => [word.slice(0, m.index), word.slice(m.index + m[0].length)])];
+  const words = word.trim().split(/\s+/);
+  const part = (from, to) => words.slice(from, to).join(' ');
+  const candidates = [[part(0)]]; // toutes les façons de couper le titre, de une à trois lignes
+  for (let i = 1; i < words.length; i++) {
+    candidates.push([part(0, i), part(i)]);
+    for (let j = i + 1; j < words.length; j++) candidates.push([part(0, i), part(i, j), part(j)]);
+  }
   // On mesure le texte une fois, à 100 px : sa largeur est proportionnelle à la taille.
   ctx.font = `700 100px ${FONT}`;
   let best = null;

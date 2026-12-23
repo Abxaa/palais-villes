@@ -50,6 +50,7 @@ export function createLabelLayer(scene3d, getObstacles) {
 
   let labels = []; // { el, position, width, height, shown }
   let visible = true;
+  let muted = new Set(); // noms déjà écrits sur une carte : inutile de les répéter
 
   /**
    * @param {Array<{ name: string, kind: string, x: number, y: number, z: number }>} places
@@ -71,7 +72,7 @@ export function createLabelLayer(scene3d, getObstacles) {
         text.append(i === 0 ? '' : ' ', span);
       });
       el.append(icon, text);
-      return { el, position: new Vector3(x, y, z), width: 0, height: 0, shown: false };
+      return { name, el, position: new Vector3(x, y, z), width: 0, height: 0, shown: false };
     });
     layer.replaceChildren(...labels.map((label) => label.el));
     if (visible) measure();
@@ -94,6 +95,12 @@ export function createLabelLayer(scene3d, getObstacles) {
     scene3d.invalidate();
   }
 
+  /** @param {Set<string>} names  noms à ne pas afficher */
+  function setMuted(names) {
+    muted = names;
+    scene3d.invalidate();
+  }
+
   const point = new Vector3();
   scene3d.onFrame(() => {
     if (!visible || labels.length === 0) return;
@@ -103,7 +110,7 @@ export function createLabelLayer(scene3d, getObstacles) {
     let count = 0;
     for (const label of labels) {
       let show = false;
-      if (count < limit) {
+      if (count < limit && !muted.has(label.name)) {
         point.copy(label.position).project(scene3d.camera);
         const x = ((point.x + 1) / 2) * width, y = ((1 - point.y) / 2) * height;
         // Tout au bord de l'écran, on décale le nom pour qu'il reste entier.
@@ -125,5 +132,5 @@ export function createLabelLayer(scene3d, getObstacles) {
     }
   });
 
-  return { setPlaces, setVisible };
+  return { setPlaces, setVisible, setMuted };
 }

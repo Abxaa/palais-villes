@@ -50,6 +50,16 @@
           </div>
           <label class="field"><span>Secteur (votre palais)</span>
             <select id="wg-quarter"><option value="">Chargement…</option></select></label>
+          <label class="field"><span>Itinéraire <small class="field-hint">· une étape par mot</small></span>
+            <select id="wg-route">
+              <option value="shown" selected>Étapes visibles</option>
+              <option value="hidden">Étapes masquées (de mémoire)</option>
+              <option value="none">Sans itinéraire</option>
+            </select></label>
+          <div class="wg-route-row">
+            <span id="wg-route-info" class="hint"></span>
+            <button id="wg-route-edit" class="btn btn-small" type="button">Préparer</button>
+          </div>
           <button id="wg-start" class="btn btn-primary" type="button">🧠 Commencer</button>
         </section>
 
@@ -117,7 +127,7 @@
             </label>
             <button id="delete-all-btn" class="btn btn-small btn-danger" type="button">Tout supprimer</button>
           </div>
-          <p class="hint">Vos lieux restent dans ce navigateur. Exportez-les régulièrement pour les garder en lieu sûr ou les ouvrir ailleurs.</p>
+          <p class="hint">Vos lieux restent dans ce navigateur. Exportez-les régulièrement, avec vos itinéraires, pour les garder en lieu sûr ou les ouvrir ailleurs.</p>
         </section>
       </aside>
 
@@ -154,6 +164,8 @@
           <div id="training" class="training" role="region" aria-label="Entraînement" aria-live="polite" hidden></div>
           <!-- Encart de l'entraînement « liste de mots » (game/wordGame.js) -->
           <div id="word-game" class="training word-game" role="region" aria-label="Liste de mots" hidden></div>
+          <!-- Encart de l'itinéraire d'un quartier (itinerary/editor.js) -->
+          <div id="itinerary" class="training word-game itinerary" role="region" aria-label="Itinéraire" hidden></div>
           <p id="help3d" class="help3d">Glisser : se déplacer · Clic droit ou Ctrl + glisser : pivoter · Molette : zoom</p>
           <p class="attribution3d">Plan, bâtiments et noms © IGN – BD TOPO® · Quartiers © Ville de Paris (ODbL)</p>
         </section>

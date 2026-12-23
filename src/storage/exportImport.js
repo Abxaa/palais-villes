@@ -22,8 +22,11 @@ export class ImportError extends Error {}
 
 // --- Export --------------------------------------------------------------------
 
-/** @param {object[]} places  lieux du store, dans l'ordre du parcours */
-export async function exportPalace(places) {
+/**
+ * @param {object[]} places  lieux du store, dans l'ordre du parcours
+ * @param {Object<string, object[]>} itineraries  étapes d'entraînement, par quartier
+ */
+export async function exportPalace(places, itineraries) {
   const data = {
     format: FORMAT,
     version: VERSION,
@@ -45,6 +48,7 @@ export async function exportPalace(places) {
           : null,
       })),
     ),
+    itineraries,
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const date = new Date().toISOString().slice(0, 10); // AAAA-MM-JJ
@@ -82,7 +86,7 @@ function downloadBlob(blob, filename) {
 /**
  * Lit et valide un fichier exporté.
  * @param {File} file
- * @returns {Promise<object[]>} enregistrements prêts pour store.replaceAll
+ * @returns {Promise<{ places: object[], itineraries: Object<string, object[]> }>}  lieux prêts pour store.replaceAll
  * @throws {ImportError}
  */
 export async function parsePalaceFile(file) {
@@ -130,7 +134,22 @@ export async function parsePalaceFile(file) {
       updatedAt: isNumberIn(raw.updatedAt, 0, Infinity) ? raw.updatedAt : now,
     });
   }
-  return records;
+  return { places: records, itineraries: parseItineraries(data.itineraries) };
+}
+
+/** Itinéraires d'entraînement : absents des anciens fichiers. */
+function parseItineraries(raw) {
+  const itineraries = {};
+  if (typeof raw !== 'object' || raw === null) return itineraries;
+  for (const [code, steps] of Object.entries(raw)) {
+    if (!/^\d{1,3}$/.test(code) || !Array.isArray(steps)) continue;
+    const valid = steps.filter((s) => isNumberIn(s?.lng, -180, 180) && isNumberIn(s?.lat, -90, 90));
+    if (valid.length === 0) continue;
+    itineraries[code] = valid.map(({ lng, lat, name }) => ({
+      id: crypto.randomUUID(), lng, lat, name: typeof name === 'string' ? name.slice(0, MAX_TITLE) : 'Étape',
+    }));
+  }
+  return itineraries;
 }
 
 async function parseImage(raw, where) {

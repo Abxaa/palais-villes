@@ -520,6 +520,40 @@ html, body {
 .wg-hidden { all: unset; box-sizing: border-box; flex: 1; padding: 6px 0; cursor: pointer; color: var(--muted); letter-spacing: 0.08em; }
 .wg-hidden:hover, .wg-hidden:focus-visible { color: var(--accent-text); }
 .wg-word { font-weight: 600; }
+
+/* Un mot et son étape : le mot à gauche, l'endroit à droite */
+.wg-list li:has(.wg-step) { border-radius: 6px; }
+.wg-list li.is-current, .wg-recall li.is-current { box-shadow: 0 0 0 1.5px var(--accent) inset; }
+.wg-step {
+  all: unset; box-sizing: border-box; flex: 1; min-width: 0; width: 100%;
+  display: inline-flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  padding: 3px 8px 3px 2px; cursor: pointer; font-weight: 600; vertical-align: top;
+}
+.wg-step:focus-visible, .it-name:focus-visible { outline: 2px solid var(--accent); border-radius: 6px; }
+.wg-step span { flex-shrink: 0; }
+.wg-step small, .wg-hidden small {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 0.8rem; font-weight: 400; letter-spacing: 0; color: var(--muted);
+}
+.wg-hidden:has(small) { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+
+/* Réglage de l'itinéraire, dans le panneau de gauche */
+.wg-route-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* Encart de l'itinéraire : la navigation et les boutons restent en place, la liste défile */
+.it-nav, .it-pick { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-weight: 600; }
+.it-nav .btn { min-width: 44px; justify-content: center; }
+.it-pick { padding: 6px 8px; border-radius: 6px; background: var(--accent-soft); font-size: 0.9rem; }
+.it-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.it-list li { border-radius: 6px; }
+.it-list li.is-current { background: var(--accent-soft); }
+.it-name { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: baseline; gap: 10px; padding: 7px 8px; cursor: pointer; }
+.it-name b { flex-shrink: 0; width: 1.6em; text-align: right; color: var(--accent-text); font-variant-numeric: tabular-nums; }
+.it-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 8px; }
+.it-rename { display: flex; gap: 6px; padding: 6px 8px; }
+.it-rename input { flex: 1; min-width: 0; font: inherit; font-size: 1rem; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; }
+.it-foot { margin-top: 8px; }
+.it-foot .btn-primary { margin-left: auto; }
 .wg-judge { display: flex; gap: 4px; }
 .wg-judge .btn { min-width: 34px; justify-content: center; }
 .wg-judge .is-on { color: #fff; }
