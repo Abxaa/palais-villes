@@ -96,6 +96,7 @@ export async function createCityView(root, handlers) {
     onPlaceClick(id, event) {
       if (guide) {
         // Étapes d'un itinéraire : celui qui les affiche décide quoi faire du clic.
+        if (guide.aiming) id = null; // on vise un endroit, même derrière une carte
         const point = id === null ? scene3d.pickSurface(event) : null;
         const onBoard = point && shown?.inside(point.x, point.z);
         guide.onTap?.(id, onBoard ? toLngLat(point.x, point.z) : null);
@@ -120,8 +121,14 @@ export async function createCityView(root, handlers) {
   });
 
   const names = createLabelLayer(scene3d, panels.getRects);
-  rememberBox(namesBox, 'palais-names', names.setVisible);
-  names.setVisible(namesBox.checked);
+  // Pendant « Où est… ? », tous les noms sont cachés : ils donneraient les réponses.
+  let namesHidden = false;
+  const applyNames = () => {
+    names.setVisible(namesBox.checked && !namesHidden);
+    scene3d.setStreetNames(!namesHidden);
+  };
+  rememberBox(namesBox, 'palais-names', applyNames);
+  applyNames();
 
   // La barre d'outils recouvre le haut du plateau : ni les panneaux, ni les noms,
   // ni la vue d'ensemble ne doivent passer dessous. Sa taille change avec la fenêtre.
@@ -217,6 +224,8 @@ export async function createCityView(root, handlers) {
    *   selectedId?: string | null,
    *   shownIds?: Set<string> | null,  // null : toutes les étapes, avec le tracé
    *   words?: Map<string, string>,    // mot à montrer sur la carte de l'étape sélectionnée
+   *   aiming?: boolean,               // on attend un point du plateau : toucher une carte vise ce qui est derrière
+   *   hideNames?: boolean,            // cache les noms des lieux et des rues
    *   onTap?: (id: string | null, lngLat: { lng: number, lat: number } | null) => void,
    * } | null} next  null : on revient à vos lieux
    */
@@ -234,6 +243,11 @@ export async function createCityView(root, handlers) {
       })),
     };
     select.disabled = guide !== null; // les étapes sont celles de ce quartier
+    if (!guide?.selectedId) setRouteStep(null); // plus d'étape ouverte : le pion s'en va
+    if (namesHidden !== Boolean(guide?.hideNames)) {
+      namesHidden = !namesHidden;
+      applyNames();
+    }
     names.setMuted(new Set(guide?.steps.filter(isShown).map((step) => step.title.replace(/^Métro /, ''))));
     draw();
     panels.setBoardFilter(isShown);
@@ -263,6 +277,24 @@ export async function createCityView(root, handlers) {
     const { x, z } = toLocal(lng, lat);
     return planner()?.nameAt(x, z) ?? 'Étape';
   }
+
+  // Pour « Où est… ? » (game/placeQuiz.js)
+  const local = (place) => ({ name: place.name, ...toLocal(place.lng, place.lat) });
+  const quiz = {
+    placesToFind: (steps) => (planner()?.placesToFind(steps.map(local)) ?? [])
+      .map(({ name, x, z }, i) => ({ id: `lieu-${i}`, name, ...toLngLat(x, z) })),
+    distanceTo: (place, point) => planner().distanceTo(local(place), local(point)),
+    tolerance: () => planner().tolerance,
+    /** Montre le vrai lieu et votre réponse. null : efface ces repères. */
+    mark: (item) => scene3d.setLayer('training', item && trainingMarks({ place: item.place, guess: item.guess && local(item.guess) })),
+    /** Le vrai lieu est hors de l'écran : on y va, et on renvoie true. Sinon, la vue ne bouge pas. */
+    bringIntoView(place) {
+      const { x, z } = local(place);
+      const away = !scene3d.isInView({ x, z, top: shown.roofAt(x, z) });
+      if (away) focusPlace(place);
+      return away;
+    },
+  };
 
   // --- Entraînement --------------------------------------------------------------
 
@@ -570,6 +602,7 @@ export async function createCityView(root, handlers) {
     goToStep,
     proposeSteps,
     nameAt,
+    quiz,
   };
 }
 
@@ -586,7 +619,7 @@ function namesOn(known, models, inside, roofAt) {
     // La cathédrale porte déjà son nom : pas besoin de celui de la BD TOPO en double.
     const twin = place.kind !== 'metro' && models.some((m) => m.name && Math.hypot(m.x - x, m.z - z) < (m.replaces ? Math.max(28, m.replaces[0] / 2) : 28));
     if (twin && place.kind !== 'square' && place.kind !== 'park') continue;
-    others.push({ name: place.name, kind: place.kind, rank: place.rank, x, y: roofAt(x, z) + 1, z });
+    others.push({ name: place.name, kind: place.kind, rank: place.rank, x, y: roofAt(x, z) + 1, z, ring: place.ring });
   }
   return [...monuments, ...others];
 }

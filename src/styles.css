@@ -16,6 +16,7 @@
   --accent-soft: #e3f2e6;        /* fond très clair (sélection, survol) */
   --danger: #b42318;
   --radius: 8px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px); /* bas de l'écran réservé aux gestes du téléphone */
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   color: var(--text);
 }
@@ -275,14 +276,15 @@ html, body {
 
 /* Téléphone en paysage : le panneau reste à gauche, un peu plus étroit */
 @media (max-height: 500px) and (orientation: landscape) {
-  #sidebar { width: 280px; padding: 12px; gap: 10px; }
+  #sidebar { width: 280px; padding: 8px 12px 12px; gap: 8px; }
+  .sidebar-header { display: none; } /* les onglets tiennent lieu de titre */
 }
 
 /* Téléphone en portrait : la carte en haut, le panneau en dessous */
 @media (max-width: 700px) and (orientation: portrait) {
   #app { flex-direction: column-reverse; }
   #sidebar {
-    width: 100%; height: 50%; padding-top: 0; border-right: none; border-top: 1px solid var(--border);
+    width: 100%; height: clamp(50%, 400px, 65%); padding-top: 0; border-right: none; border-top: 1px solid var(--border);
     box-shadow: 0 -2px 10px rgb(0 0 0 / 0.08);
   }
 
@@ -303,18 +305,43 @@ html, body {
   #app.sidebar-collapsed #sidebar > :not(.sheet-handle) { display: none; }
   #app.sidebar-collapsed .sheet-handle { border-bottom: none; padding-bottom: 10px; }
 
-  /* La poignée remplace le bouton ◀ du haut */
-  .sidebar-toggle { display: none; }
+  /* La poignée remplace le bouton ◀ du haut, et les onglets tiennent lieu de titre */
+  .sidebar-toggle, .sidebar-header { display: none; }
+  .side-tabs { margin: -10px -4px 0; }
 
   /* Partie en cours : le plateau occupe la partie libre, au-dessus de l'encart, et s'y centre.
      Encart réduit : le plateau reprend tout l'écran. */
-  #app.in-game:not(:has(.training.is-minimized)) #scene3d { bottom: 42%; }
+  #app.in-game:not(:has(.training.is-minimized)) #scene3d { bottom: calc(42% + var(--safe-bottom)); }
+  /* « Où est… ? » : l'encart est petit, le plateau prend la place */
+  #app.in-game:has(.place-quiz:not([hidden])) #scene3d { bottom: calc(164px + var(--safe-bottom)); }
 }
 
 .sidebar-header h1 { margin: 0; font-size: 1.25rem; }
 .subtitle { margin: 2px 0 0; color: var(--muted); }
 .hint { margin: 0; font-size: 0.85rem; color: var(--muted); }
 .list-title { margin: 8px 0 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+
+/* Onglets du panneau : « Entraînement » et « Mes lieux » */
+.side-tabs { display: flex; gap: 4px; flex-shrink: 0; border-bottom: 1px solid var(--border); }
+.side-tabs button {
+  flex: 1;
+  padding: 8px 4px 10px;
+  font: inherit;
+  font-size: 0.95rem;
+  color: var(--muted);
+  background: none;
+  border: none;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px; /* le trait de l'onglet recouvre celui de la barre */
+  white-space: nowrap;
+  cursor: pointer;
+}
+.side-tabs button[aria-selected='true'] { color: var(--accent-text); font-weight: 600; border-bottom-color: var(--accent); }
+.side-page { display: flex; flex-direction: column; gap: 12px; }
+.due-badge {
+  display: inline-block; min-width: 1.5em; margin-left: 6px; padding: 1px 5px; border-radius: 1em;
+  font-size: 0.75rem; font-weight: 700; line-height: 1.4; text-align: center; color: #fff; background: var(--accent);
+}
 
 /* Boutons */
 .btn {
@@ -329,6 +356,7 @@ html, body {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   cursor: pointer;
+  touch-action: manipulation; /* deux appuis rapides ne zooment pas la page */
 }
 .btn:hover { border-color: var(--muted); }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
@@ -500,15 +528,61 @@ html, body {
 .training-miss { color: var(--danger); border-color: var(--danger); }
 .btn-quiet { border-color: transparent; background: none; color: var(--muted); }
 
-/* Entraînement « liste de mots » : réglages dans le panneau, encart sur le plateau */
+/* Ce qui attend : partie interrompue, listes à réciter */
+.todo { display: flex; flex-direction: column; gap: 6px; }
+.todo-card { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius); background: var(--accent-soft); }
+.todo-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.todo-text small { font-size: 0.78rem; color: var(--muted); }
+
+/* Réglages de l'entraînement, dans le panneau */
 .word-game-setup { display: flex; flex-direction: column; gap: 8px; }
-.wg-settings { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.word-game-setup [data-for] { display: flex; flex-direction: column; gap: 8px; }
+.word-game-setup .wg-settings { display: grid; grid-template-columns: 1fr 1fr; }
+#wg-start { padding: 11px; font-size: 1rem; }
+/* Le choix de l'exercice : deux moitiés d'un même bouton */
+.exercises { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; gap: 3px; border-radius: var(--radius); background: #e9e6df; }
+.exercises button {
+  padding: 8px 4px; font: inherit; font-size: 0.9rem; color: var(--text);
+  background: none; border: none; border-radius: 6px; cursor: pointer;
+}
+.exercises button[aria-checked='true'] { background: var(--bg); font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / 0.15); }
+/* Un réglage : son nom en petit, au-dessus de sa valeur, dans la même case. Toute la case se touche. */
+.wg-field { position: relative; display: block; }
+.wg-field span { position: absolute; top: 5px; left: 11px; font-size: 0.7rem; color: var(--muted); pointer-events: none; }
+.wg-field select {
+  width: 100%; height: 48px; padding: 17px 30px 3px 10px; text-overflow: ellipsis;
+  font: inherit; font-size: 1rem; color: var(--text); cursor: pointer; appearance: none;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%236b7280' stroke-width='1.8'/%3E%3C/svg%3E") no-repeat right 11px center;
+}
+.wg-field select:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+/* L'encart sur le plateau */
 .word-game { display: flex; flex-direction: column; max-height: calc(100% - 70px); width: min(400px, calc(100% - 20px)); }
 .word-game .training-body { overflow-y: auto; min-height: 0; }
 .word-game.is-minimized .training-head { margin-bottom: 0; }
 .wg-tools { display: flex; align-items: center; gap: 2px; }
 .wg-clock { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--accent-text); margin-right: 6px; white-space: nowrap; }
 .wg-timeout { font-weight: 700; color: var(--danger); }
+.wg-tip { font-size: 0.9rem; }
+.wg-verdict { font-size: 0.9rem; }
+.wg-link { all: unset; color: var(--accent-text); text-decoration: underline; cursor: pointer; }
+.wg-link:focus-visible { outline: 2px solid var(--accent); }
+
+/* Le pied de l'encart : les boutons du moment, toujours au même endroit, sous le pouce */
+.wg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.wg-foot .btn { flex: 1 1 auto; min-height: 42px; }
+.wg-foot > .hint { flex: 1 1 100%; }
+.wg-foot.is-memorize { flex-wrap: nowrap; }
+.wg-foot.is-memorize .btn { flex: 0 0 auto; }
+.wg-foot.is-memorize .btn:not(.btn-primary) { width: 48px; }
+.wg-foot.is-memorize .btn-primary { flex: 1 1 auto; margin-left: auto; white-space: nowrap; }
+.wg-rank { min-width: 4.4em; text-align: center; font-size: 0.9rem; font-weight: 600; white-space: nowrap; }
+/* Le mot que l'on juge */
+.wg-answer { flex: 1 1 100%; display: flex; align-items: baseline; gap: 8px; margin: 0; }
+.wg-answer b { color: var(--accent-text); }
+.wg-answer strong { font-size: 1.2rem; }
+.wg-answer small { flex: 1; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .wg-list { margin: 0; padding-left: 2.2em; font-size: 1.05rem; line-height: 1.7; }
 .wg-list.wg-columns { columns: 2; column-gap: 2.4em; }
 .wg-list li { break-inside: avoid; }
@@ -560,7 +634,48 @@ html, body {
 .wg-judge .is-on { color: #fff; }
 .wg-judge .training-ok.is-on { background: var(--green-4); }
 .wg-judge .training-miss.is-on { background: var(--danger); }
-.wg-mark { font-weight: 700; }
+.wg-mark { all: unset; box-sizing: border-box; min-width: 38px; padding: 4px 0; text-align: center; font-weight: 700; cursor: pointer; }
+.wg-mark:focus-visible { outline: 2px solid var(--accent); border-radius: 6px; }
+
+/* « Où est… ? » */
+.pq-verdict { font-size: 1.2rem; font-weight: 700; }
+.pq-verdict.is-ok { color: var(--green-4); }
+.pq-verdict.is-miss { color: var(--danger); }
+
+/* Étape fragile, dans l'itinéraire */
+.it-weak { margin-left: auto; padding: 1px 7px; border-radius: 1em; font-size: 0.75rem; color: var(--danger); background: #fbe9e9; }
+.it-advice { padding: 0 8px 8px; }
+
+/* Vos progrès */
+.progress { display: flex; flex-direction: column; gap: 10px; }
+.kept-lists { font-size: 0.9rem; }
+.kept-lists summary { padding: 6px 0; cursor: pointer; }
+.kept-lists ul, .pg-sectors { list-style: none; margin: 0; padding: 0; }
+.kept-lists li { display: flex; align-items: center; gap: 8px; }
+.kept-lists li span { flex: 1; min-width: 0; }
+.kept-lists li small { color: var(--muted); }
+.pg-figures { display: flex; gap: 18px; }
+.pg-figures div { display: flex; flex-direction: column; }
+.pg-figures strong { font-size: 1.25rem; font-weight: 600; }
+.pg-figures small { font-size: 0.75rem; color: var(--muted); }
+/* Une barre par liste. Chaque bouton prend toute la hauteur : on le touche sans viser la barre. */
+.pg-bars { position: relative; display: flex; height: 84px; padding-top: 14px; border-bottom: 1px solid #c9c4ba; }
+.pg-bars::before { content: ''; position: absolute; top: 14px; left: 0; right: 0; border-top: 1px solid var(--border); }
+.pg-top { position: absolute; top: 0; right: 0; font-size: 0.68rem; line-height: 12px; color: var(--muted); }
+.pg-bar { all: unset; flex: 0 1 30px; display: flex; align-items: flex-end; justify-content: center; cursor: pointer; }
+.pg-bar i { width: 60%; max-width: 18px; border-radius: 4px 4px 0 0; background: #9ccbaa; }
+.pg-bar.is-on i { background: var(--accent); }
+.pg-bar:focus-visible { outline: 2px solid var(--accent); }
+.pg-readout { display: flex; align-items: baseline; gap: 8px; margin: 6px 0 0; font-size: 0.85rem; white-space: nowrap; }
+.pg-readout span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pg-readout small { color: var(--muted); }
+.pg-sectors li + li { border-top: 1px solid var(--border); }
+.pg-sector { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: baseline; gap: 10px; padding: 9px 2px; cursor: pointer; }
+.pg-sector:focus-visible { outline: 2px solid var(--accent); }
+.pg-sector span { flex: 1; min-width: 0; }
+.pg-sector small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pg-sector b { color: #a8740f; letter-spacing: 0.05em; font-weight: 400; }
+.pg-legend { font-size: 0.78rem; }
 .wg-recall li.is-ok .wg-mark { color: var(--green-4); }
 .wg-recall li.is-miss .wg-mark { color: var(--danger); }
 
@@ -581,15 +696,15 @@ html, body {
 
 /* Portrait : l'encart en bas, le plateau visible au-dessus */
 @media (max-width: 700px) and (orientation: portrait) {
-  .training, .word-game { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 42%; }
+  .training, .word-game { top: auto; bottom: calc(8px + var(--safe-bottom)); left: 8px; right: 8px; width: auto; max-height: 42%; }
 }
 
 /* Paysage : l'encart à droite sur toute la hauteur, le plateau à gauche.
-   Encart réduit : il ne reste que sa barre, en haut à droite, et le plateau
-   reprend tout l'écran. */
+   Encart réduit : il ne reste que sa barre et ses boutons, en bas à gauche, et
+   le plateau reprend tout l'écran. */
 @media (max-height: 500px) and (orientation: landscape) {
   .training, .word-game { top: 8px; right: 8px; left: auto; width: 44%; max-height: calc(100% - 16px); }
-  .word-game.is-minimized { width: min(360px, 44%); }
+  .word-game.is-minimized { top: auto; bottom: 8px; left: 8px; right: auto; width: min(360px, 50%); }
   #app.in-game:not(:has(.training.is-minimized)) #scene3d { right: calc(44% + 8px); }
   .wg-list { line-height: 1.35; }
 }

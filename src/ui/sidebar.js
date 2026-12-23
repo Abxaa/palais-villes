@@ -1,7 +1,11 @@
-// Panneau latéral : bouton d'ajout, éditeur du lieu sélectionné, liste des lieux.
+// Panneau latéral. Deux onglets :
+//   - « Entraînement » : ses réglages et vos progrès (game/setup.js, game/progressView.js) ;
+//   - « Mes lieux » : bouton d'ajout, éditeur du lieu sélectionné, liste des lieux.
 // Comme la carte, c'est une vue « bête » : render(state) + callbacks.
 
 import { attachKanaInput } from './kanaInput.js';
+
+const TAB_KEY = 'palais.sideTab';
 
 /**
  * @param {HTMLElement} root
@@ -36,6 +40,32 @@ export function createSidebar(root, handlers) {
   const fileInput = $('#editor-file');
   const removeImageBtn = $('#editor-remove-image');
   const coords = $('#editor-coords');
+
+  // --- Les onglets ------------------------------------------------------------------
+
+  const tabs = root.querySelectorAll('[data-side-tab]');
+  /** @param {'train' | 'places'} name */
+  function showTab(name, { remember = true } = {}) {
+    for (const tab of tabs) {
+      const on = tab.dataset.sideTab === name;
+      tab.setAttribute('aria-selected', String(on));
+      $(`#side-${tab.dataset.sideTab}`).hidden = !on;
+    }
+    if (!remember) return;
+    try { localStorage.setItem(TAB_KEY, name); } catch { /* stockage indisponible : tant pis */ }
+  }
+  for (const tab of tabs) tab.addEventListener('click', () => showTab(tab.dataset.sideTab));
+  try {
+    showTab(localStorage.getItem(TAB_KEY) === 'places' ? 'places' : 'train', { remember: false });
+  } catch { /* l'onglet de départ est déjà « Entraînement » */ }
+
+  /** Pastille de l'onglet « Entraînement » : nombre de listes à réciter aujourd'hui. */
+  const dueBadge = $('#due-badge');
+  function setDue(n) {
+    dueBadge.hidden = n === 0;
+    dueBadge.textContent = String(n);
+    dueBadge.title = `${n} liste${n > 1 ? 's' : ''} à réciter`;
+  }
 
   /** id du lieu affiché dans l'éditeur */
   let currentId = null;
@@ -204,11 +234,11 @@ export function createSidebar(root, handlers) {
     saveStatus.classList.toggle('is-error', status === 'error' || status === 'unavailable');
   }
 
-  let hasItineraries = false; // il y a aussi des itinéraires à exporter
+  let hasTraining = false; // il y a aussi des itinéraires ou des progrès à exporter
   let placeCount = 0;
-  const renderExport = () => { exportBtn.disabled = placeCount === 0 && !hasItineraries; };
-  function setHasItineraries(yes) {
-    hasItineraries = yes;
+  const renderExport = () => { exportBtn.disabled = placeCount === 0 && !hasTraining; };
+  function setHasTraining(yes) {
+    hasTraining = yes;
     renderExport();
   }
 
@@ -231,5 +261,5 @@ export function createSidebar(root, handlers) {
     titleInput.select();
   }
 
-  return { render, renderRoute, setAddMode, setSaveStatus, setHasItineraries, focusTitle };
+  return { render, renderRoute, setAddMode, setSaveStatus, setHasTraining, focusTitle, showTab, setDue };
 }

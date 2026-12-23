@@ -11,18 +11,24 @@
 //
 // La même demande donne toujours la même proposition : aucun hasard ici.
 
+import { prettyStreetName } from '../city3d/ground.js';
+
 const MIN_GAP = 38;        // m : deux étapes plus proches que cela se confondraient
 const NEAR_LANDMARKS = 55; // m : écart minimal entre deux repères connus
 
 // Préférences entre endroits de même importance : une station de métro ou un
 // lycée se ressemblent tous, un monument non.
 const SHIFT = { landmark: -3, metro: 1.4, train: 0.5, school: 0.6, hospital: 0.4, civic: 0.2 };
-const BRIDGE_RANK = 3;
+const FAMOUS_BRIDGES = /^(Pont Neuf|Pont Alexandre III|Pont des Arts|Pont de Bir-Hakeim)$/;
+const BRIDGE_RANK = 5.5;
+const MAX_BRIDGES = 0.3;  // part des étapes : au bord de la Seine, un pont ressemble au suivant
 const STREET_RANK = 7;
+
+const MAX_TO_FIND = 40; // « Où est… ? » : lieux connus demandés dans un quartier, en plus des étapes
 
 /**
  * @param {{
- *   known: Array<{ name: string, kind: string, rank: number, x: number, z: number }>,
+ *   known: Array<{ name: string, kind: string, rank: number, x: number, z: number, ring?: number[][] }>,
  *   roads: Array<{ name: string, coords: number[][], onBridge: boolean, isPath: boolean }>,
  *   toLocal: (lng: number, lat: number) => { x: number, z: number },
  *   inside: (x: number, z: number) => boolean,
@@ -36,6 +42,7 @@ export function createPlanner({ known, roads, toLocal, inside, buildingAt, stree
   const named = known.map((p) => ({
     name: p.kind === 'metro' ? `Métro ${p.name}` : p.name, // « Cité » tout seul ne dirait rien
     x: p.x, z: p.z, rank: p.rank + (SHIFT[p.kind] ?? 0),
+    ring: p.ring?.map(([lng, lat]) => toLocal(lng, lat)), // son contour, si on le connaît
   }));
   const ways = namedWays(roads, toLocal, inside);
   const byRank = (a, b) => a.rank - b.rank;
@@ -75,10 +82,14 @@ export function createPlanner({ known, roads, toLocal, inside, buildingAt, stree
     let best = [];
     for (gap = Math.max(gap, minGap); ; gap = Math.max(gap * 0.85, minGap)) {
       const chosen = [];
+      let bridges = 0;
       for (const c of candidates) {
         if (chosen.length === count) break;
+        if (c.bridge && bridges >= Math.ceil(count * MAX_BRIDGES)) continue;
         const clash = (s) => s.name === c.name || Math.hypot(s.x - c.x, s.z - c.z) < gap;
-        if (!taken.some(clash) && !chosen.some(clash)) chosen.push(c);
+        if (taken.some(clash) || chosen.some(clash)) continue;
+        chosen.push(c);
+        if (c.bridge) bridges++;
       }
       if (chosen.length > best.length) best = chosen;
       if (best.length === count || gap === minGap) return best;
@@ -134,7 +145,54 @@ export function createPlanner({ known, roads, toLocal, inside, buildingAt, stree
     return best && best.d < 90 ? best.name : 'Étape';
   }
 
-  return { propose, nameAt };
+  // --- « Où est… ? » (game/placeQuiz.js) ----------------------------------------------
+
+  /** Les endroits à faire retrouver : vos étapes, puis les repères connus, du plus au moins connu. */
+  function placesToFind(steps) {
+    const chosen = steps.map(({ name, x, z }) => ({ name, x, z }));
+    const twin = (p) => chosen.some((c) => c.name === p.name || gap(c, p) < 15);
+    for (const { name, x, z } of landmarks) {
+      if (chosen.length >= steps.length + MAX_TO_FIND) break;
+      if (!twin({ name, x, z })) chosen.push({ name, x, z });
+    }
+    return chosen;
+  }
+
+  /**
+   * De combien de mètres se trompe-t-on en touchant ce point ? 0 si l'on est sur
+   * l'endroit même : un jardin compte sur toute sa surface, une rue sur toute sa
+   * longueur, un immeuble tout entier.
+   */
+  function distanceTo(place, point) {
+    const building = buildingAt(point.x, point.z);
+    if (building && (building === buildingAt(place.x, place.z) || building.monument?.name === place.name)) return 0;
+    const way = ways.find((w) => w.name === place.name);
+    if (way) return Math.max(0, Math.min(...way.points.map((p) => gap(p, point))) - 10); // 10 m : de l'axe au trottoir
+    const same = named.find((p) => p.name === place.name && gap(p, place) < 30);
+    return same?.ring ? distanceToRing(same.ring, point) : gap(place, point);
+  }
+
+  /** Écart accepté : ce que l'on peut viser au doigt, quand tout le quartier tient à l'écran. */
+  const tolerance = Math.max(70, Math.sqrt(area) * 0.05);
+
+  return { propose, nameAt, placesToFind, distanceTo, tolerance };
+}
+
+const gap = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+/** Distance d'un point à une surface donnée par son contour (0 à l'intérieur). */
+function distanceToRing(ring, { x, z }) {
+  let inside = false;
+  let best = Infinity;
+  ring.forEach((b, i) => {
+    const a = ring.at(i - 1);
+    // Une demi-droite partant du point coupe-t-elle ce côté ? Un nombre impair de fois : on est dedans.
+    if ((a.z > z) !== (b.z > z) && x < a.x + ((z - a.z) * (b.x - a.x)) / (b.z - a.z)) inside = !inside;
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+    best = Math.min(best, Math.hypot(a.x + dx * t - x, a.z + dz * t - z));
+  });
+  return inside ? 0 : best;
 }
 
 function areaOf(outline) {
@@ -150,11 +208,13 @@ function areaOf(outline) {
 function namedWays(roads, toLocal, inside) {
   const byName = new Map(); // nom → points de la rue, un tous les 8 m environ
   for (const road of roads) {
-    if (!road.name || (road.isPath && !road.onBridge)) continue;
+    // Un pont n'a pas d'adresses, donc pas de nom officiel : on prend celui de l'IGN.
+    const name = road.name || (road.onBridge && road.rawName ? prettyStreetName(road.rawName) : '');
+    if (!name || (road.isPath && !road.onBridge)) continue;
     const points = road.coords.map(([lng, lat]) => toLocal(lng, lat));
-    if (!byName.has(road.name)) byName.set(road.name, { points: [], bridge: false });
-    const way = byName.get(road.name);
-    if (road.onBridge && /pont|passerelle|viaduc/i.test(road.name)) way.bridge = true;
+    if (!byName.has(name)) byName.set(name, { points: [], bridge: false });
+    const way = byName.get(name);
+    if (road.onBridge && /pont|passerelle|viaduc/i.test(name)) way.bridge = true;
     for (let i = 1; i < points.length; i++) {
       const a = points[i - 1], b = points[i];
       const n = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.z - a.z) / 8));
@@ -171,7 +231,7 @@ function namedWays(roads, toLocal, inside) {
     const cz = points.reduce((s, p) => s + p.z, 0) / points.length;
     const middle = points.reduce((m, p) => (Math.hypot(p.x - cx, p.z - cz) < Math.hypot(m.x - cx, m.z - cz) ? p : m));
     // Une longue rue passe avant une ruelle.
-    const rank = bridge ? BRIDGE_RANK : STREET_RANK - Math.min(1, points.length / 100);
+    const rank = bridge ? (FAMOUS_BRIDGES.test(name) ? 2.5 : BRIDGE_RANK) : STREET_RANK - Math.min(1, points.length / 100);
     ways.push({ name, ...middle, rank, bridge, points });
   }
   return ways;

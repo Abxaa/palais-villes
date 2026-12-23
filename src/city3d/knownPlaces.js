@@ -54,8 +54,8 @@ const SAME_PLACE = 160; // m : une station a souvent un point par ligne, un seul
 /**
  * @param {object[]} areas     features « zone d'activité ou d'intérêt »
  * @param {object[]} stations  features « équipement de transport »
- * @returns {Array<{ name: string, kind: string, rank: number, lng: number, lat: number, area: number }>}
- *   du plus au moins important
+ * @returns {Array<{ name: string, kind: string, rank: number, lng: number, lat: number, area: number, ring: number[][] }>}
+ *   du plus au moins important ; ring : le contour, en [lng, lat]
  */
 export function selectKnownPlaces(areas, stations) {
   const places = [];
@@ -81,7 +81,7 @@ export function selectKnownPlaces(areas, stations) {
       kind = rule.kind;
       rank += rule.shift ?? 0;
     }
-    places.push({ name: tidy(p.toponyme), kind, rank, ...inside(shape.polygon), area: shape.area });
+    places.push({ name: tidy(p.toponyme), kind, rank, ...inside(shape.polygon), area: shape.area, ring: shape.polygon[0] });
   }
   for (const f of stations) {
     const rule = STATIONS[f.properties.nature];
@@ -90,7 +90,7 @@ export function selectKnownPlaces(areas, stations) {
     // « Palais Royal (Musée du Louvre) » → « Palais Royal »
     const name = tidy(f.properties.toponyme.replace(/\s*\(.*\)/, ''));
     const metro = f.properties.nature_detaillee === 'Gare RER';
-    places.push({ name, kind: metro ? 'metro' : rule.kind, rank: metro ? 4.2 : rule.rank, ...inside(shape.polygon), area: shape.area });
+    places.push({ name, kind: metro ? 'metro' : rule.kind, rank: metro ? 4.2 : rule.rank, ...inside(shape.polygon), area: shape.area, ring: shape.polygon[0] });
   }
 
   places.sort((a, b) => a.rank - b.rank || b.area - a.area);

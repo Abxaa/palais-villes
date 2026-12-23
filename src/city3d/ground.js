@@ -233,9 +233,11 @@ const ABBREVIATIONS = {
   PAS: 'Passage', SQ: 'Square', ALL: 'Allée', CHEM: 'Chemin', CHE: 'Chemin', CRS: 'Cours', CITE: 'Cité',
   VLA: 'Villa', PRT: 'Port', PROM: 'Promenade', CAR: 'Carrefour', RPT: 'Rond-point', SENT: 'Sentier',
   GAL: 'Galerie', ESP: 'Esplanade', PONT: 'Pont', PTE: 'Porte', RLE: 'Ruelle', HAM: 'Hameau',
-  PARV: 'Parvis', JARD: 'Jardin', SQUA: 'Square', PRV: 'Parvis', FG: 'Faubourg', ST: 'Saint', STE: 'Sainte',
+  PLE: 'Passerelle', PARV: 'Parvis', JARD: 'Jardin', SQUA: 'Square', PRV: 'Parvis', FG: 'Faubourg', ST: 'Saint', STE: 'Sainte',
   GD: 'Grand', GDE: 'Grande', PT: 'Petit', PTS: 'Petits', PTES: 'Petites',
 };
+// Ces noms arrivent en majuscules, sans accents. On les remet au moins sur les ponts de Paris.
+const ACCENTS = { Archeveche: 'Archevêché', Iena: 'Iéna', Leopold: 'Léopold', Sedar: 'Sédar' };
 const ROMAN = /^(I|II|III|IV|VI{0,3}|IX|XI{0,3}|XIV|XVI{0,3})$/; // « Alexandre III », « Henri IV »
 const SMALL_WORDS = new Set(['de', 'du', 'des', 'la', 'le', 'les', 'l', 'd', 'aux', 'au', 'et', 'en', 'sur', 'sous']);
 
@@ -253,6 +255,7 @@ export function prettyStreetName(raw) {
         .toLowerCase()
         .split(/([-'’])/)
         .map((part) => (SMALL_WORDS.has(part) && i > 0 ? part : part.charAt(0).toUpperCase() + part.slice(1)))
+        .map((part) => ACCENTS[part] ?? part)
         .join('');
     })
     .join(' ')

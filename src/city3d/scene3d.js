@@ -436,14 +436,23 @@ export function createScene3D(container) {
       tree.object.visible = cam.distanceTo(tree.center) - tree.radius < DETAIL.trees * k;
     }
     for (const label of labels) {
-      label.visible = cam.distanceTo(label.position) < DETAIL.labels * k;
+      label.visible = streetNames && cam.distanceTo(label.position) < DETAIL.labels * k;
     }
+  }
+
+  /** Les noms de rues, peints sur la chaussée. */
+  let streetNames = true;
+  function setStreetNames(on) {
+    if (on === streetNames) return;
+    streetNames = on;
+    invalidate();
   }
 
   // --- Clic sur le plateau -----------------------------------------------------------
   //
-  // Pour poser un lieu, on cherche où le rayon partant de la caméra, à travers
-  // le pixel cliqué, rencontre le sol (le plan horizontal y = 0).
+  // Quel endroit touche-t-on ? On lance un rayon depuis la caméra, à travers le
+  // pixel cliqué, et on cherche où il rencontre un bâtiment (pickSurface), ou à
+  // défaut le sol, c'est-à-dire le plan horizontal y = 0 (pickGround).
 
   const groundPlane = new Plane(new Vector3(0, 1, 0), 0);
   const raycaster = new Raycaster();
@@ -523,6 +532,12 @@ export function createScene3D(container) {
       fromPos: camera.position.clone(),
       toPos: position,
     };
+  }
+
+  /** Ce lieu est-il bien visible à l'écran, avec la place d'afficher sa carte ? */
+  function isInView({ x, z, top = 0 }) {
+    const p = new Vector3(x, top, z).project(camera);
+    return p.z < 1 && Math.abs(p.x) < 0.9 && p.y > -0.95 && p.y < 0.8;
   }
 
   /** Va regarder un lieu en gardant l'angle de vue actuel. */
@@ -741,6 +756,6 @@ export function createScene3D(container) {
     scene, camera, domElement: renderer.domElement,
     // Netteté maximale des textures vues de biais (au plus 8 : au-delà, rien ne se voit)
     maxAnisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
-    setCity, repaint, rotateBy, setQuality, setLayer, setWireframe, setTopInset, getTopInset: () => topInset, focusOn, flyTo, frameBoard, overview, pickGround, pickSurface, onFrame, start, stop, invalidate,
+    setCity, repaint, rotateBy, setQuality, setLayer, setWireframe, setTopInset, getTopInset: () => topInset, setStreetNames, isInView, focusOn, flyTo, frameBoard, overview, pickSurface, onFrame, start, stop, invalidate,
   };
 }

@@ -44,7 +44,7 @@ src/
   styles.css
   state/store.js        données et abonnements               (étape 1)
   map/mapView.js        carte MapLibre et marqueurs           (étape 1)
-  ui/sidebar.js         liste des lieux et formulaire         (étape 1)
+  ui/sidebar.js         panneau : onglets, liste des lieux, formulaire (étape 1)
   utils/image.js        redimensionnement des images          (étape 1)
   utils/geo.js          point dans polygone, rectangle englobant (étape 2)
   city3d/               chargé à la demande (import dynamique)
@@ -84,9 +84,16 @@ src/
     training.js         mode entraînement : questions, score, encart (cityView.js masque les lieux et lit les clics)
   route/routePlayer.js  lecture du parcours, étape par étape   (étape 4)
 
+  game/setup.js             réglages de l'entraînement (onglet « Entraînement »)
+  game/wordGame.js          exercice « liste de mots » : mémoriser, vérifier, score
+  game/placeQuiz.js         exercice « Où est… ? » : retrouver un lieu sur le plateau
+  game/progress.js          parties finies et listes gardées ; records, étoiles, étapes fragiles
+  game/progressView.js      ce qu'en montre le panneau
+  game/words.js             les mots
   itinerary/planner.js      propose les étapes d'un quartier et les range en un chemin court
   itinerary/itineraries.js  un itinéraire par quartier, gardé dans IndexedDB
   itinerary/editor.js       écran de réglage : parcourir, ajouter, déplacer, renommer, supprimer
+  ui/gameMode.js            pendant une partie : écran allumé, geste « retour » du téléphone
   ui/dom.js                 raccourcis el() et button()
 
 Le parcours est l'ordre de la liste des lieux (réordonnable avec ▲▼).
@@ -215,10 +222,16 @@ lieu réapparaît (anneau vert) avec votre clic (anneau bleu), la distance et la
 soi-même (« Je l'avais » / « Raté ») ; à la fin : score et « Recommencer les ratés ». Le panneau de gauche
 est replié pendant la partie, car la liste et la section Endroit donneraient les réponses.
 
-## Panneau de gauche repliable
+## Le panneau
 
-Le bouton ◀ / ▶ (en haut à gauche) plie le panneau : la carte ou le plateau passent en pleine largeur.
-Le choix est retenu dans le navigateur (localStorage).
+Deux onglets (`ui/sidebar.js`) : « Entraînement », ouvert au départ, et « Mes lieux ». Le dernier onglet choisi est
+retenu dans le navigateur. Toucher un lieu, sur la carte ou sur le plateau, ouvre « Mes lieux ».
+
+Le bouton ◀ / ▶ (en haut à gauche ; sur téléphone, la poignée) plie le panneau : la carte ou le plateau passent en
+pleine largeur. Le choix est retenu dans le navigateur (localStorage).
+
+Sur la **carte 2D**, un quartier est d'autant plus vert qu'il est bien su (un cran dès qu'on s'y entraîne, puis un par
+étoile). Celui de l'entraînement a un contour épais. Toucher un quartier propose « S'entraîner ici ».
 
 ## Application sur téléphone (PWA) et hors ligne
 
@@ -247,13 +260,15 @@ La méthode des lieux demande un chemin toujours identique. Chaque quartier a do
 d'étapes `{ id, name, lng, lat }`, dans l'ordre, séparée de vos lieux. Le mot n° 7 va à l'étape n° 7.
 
 - **Proposition** (`planner.js`) : on prend les endroits du plus au moins connu, assez loin les uns des autres,
-  puis des rues s'il en manque. On cherche ensuite le chemin à pied le plus court qui les relie (premier essai
+  puis des rues s'il en manque. Trois étapes sur dix au plus sont des ponts : ils se ressemblent. On cherche ensuite le chemin à pied le plus court qui les relie (premier essai
   « toujours au plus proche », puis améliorations successives). Aucun hasard : la proposition est toujours la même.
 - **Prolonger ne change jamais les étapes déjà là** : les nouvelles s'ajoutent à la fin. 10 mots utilisent les
   10 premières étapes, 20 mots les 20 premières.
 - **Affichage** (`showSteps`, dans `cityView.js`) : les étapes prennent la place de vos lieux et passent par les
   mêmes cartes et le même tracé. Seul le bâtiment de l'étape regardée est peint en vert.
 - **Toucher un toit** (`pickSurface`, dans `scene3d.js`) donne un point de cet immeuble, et non le sol derrière lui.
+- **Étape fragile** : elle a perdu son mot au moins deux fois, et une fois sur deux ou plus, sur ses six derniers
+  essais. L'écran de réglage la signale. Déplacer une étape en fait une nouvelle, qui repart de zéro (nouvel id).
 - **Sauvegarde** : IndexedDB, magasin `meta`, clé `itineraries`. Ils sont aussi dans l'export JSON.
 
 Pendant la partie, le réglage « Itinéraire » choisit : étapes visibles, masquées (une étape n'apparaît que si l'on
@@ -261,16 +276,52 @@ touche son mot) ou sans itinéraire (plateau vide).
 
 ## Entraînement « liste de mots »
 
-- `src/game/wordGame.js` : réglages (panneau de gauche : nombre de mots,
-  temps limite, secteur) et partie (encart `#word-game` sur le plateau).
-  Étapes : mémoriser → vérifier (dévoiler chaque mot, ✓ / ✗) → score.
-- `src/game/words.js` : ~2250 objets concrets en français, généré par
-  `python scripts/build-words.py` à partir de `scripts/mots.txt` (une catégorie
-  par ligne « # », mots séparés par des virgules). Chargé seulement au premier
-  lancement d'une partie.
-- Plateau vide : `cityView.setPlacesHidden(true)` masque tous les lieux.
-- `quarters.js` exporte `fillQuarterSelect` (listes de quartiers groupées par
-  arrondissement), utilisé par le plateau et par les réglages du jeu.
+`game/setup.js` tient les réglages, `game/wordGame.js` la partie (encart `#word-game` sur le plateau) :
+
+1. **Mémoriser** : ◀ ▶ avancent d'un mot au suivant ; sur le plateau, le pion marche jusqu'à son étape. Encart réduit,
+   ces boutons restent, et le plateau prend tout l'écran.
+2. **Vérifier** : on dévoile chaque mot et on se juge. Le plateau montre tout le quartier, puis **ne bouge plus** : aller
+   voir l'étape du mot dévoilé serait une distraction, et un indice pour les suivants. Les boutons du moment sont dans
+   le pied de l'encart, toujours au même endroit.
+3. **Score** : toucher un mot montre son étape ; toucher ✓ ou ✗ corrige une erreur de jugement. « Garder pour demain »
+   met la liste de côté (voir plus bas).
+
+- La partie en cours est copiée dans `localStorage` (`palais.wordGame.current`) à chaque changement : si le téléphone
+  ferme l'appli, l'onglet « Entraînement » propose de la reprendre (pendant 12 h).
+- `game/words.js` : ~2250 objets concrets en français, généré par `python scripts/build-words.py` à partir de
+  `scripts/mots.txt` (une catégorie par ligne « # », mots séparés par des virgules). Chargé au premier lancement
+  seulement. Les mots des listes gardées ne ressortent pas dans une nouvelle liste.
+- Plateau vide : `cityView.setPlacesHidden(true)` masque tous vos lieux.
+
+## Exercice « Où est… ? »
+
+`game/placeQuiz.js` : un nom est donné, on touche l'endroit sur le plateau. Dix questions, choisies parmi les étapes de
+l'itinéraire et les quarante endroits les plus connus du quartier : d'abord ceux ratés la dernière fois, puis des
+nouveaux, puis ceux déjà sus.
+
+- Les noms des lieux et des rues sont cachés (`hideNames`), et toucher une carte vise ce qui est derrière (`aiming`).
+- La distance (`distanceTo`, dans `planner.js`) vaut 0 sur l'endroit même : un jardin compte sur toute sa surface, une
+  rue sur toute sa longueur, un immeuble tout entier. Jusqu'à 70 m environ, la réponse est juste.
+- La vue ne bouge que si le vrai lieu est hors de l'écran.
+
+## Progrès et rappels
+
+`game/progress.js` ne garde que deux listes, `games` (les parties finies) et `lists` (les listes à réciter plus tard) ;
+tout le reste se recalcule. IndexedDB, magasin `meta`, clé `training` ; aussi dans l'export JSON.
+
+- **Rappels espacés** : une liste gardée revient après 1, 3, 7, 14 puis 30 jours. À partir de 80 % de mots retrouvés,
+  on passe au rappel suivant ; en dessous, on repart de demain. La journée commence à 4 h du matin.
+- **Étoiles d'un secteur**, avec 90 % des mots et au moins 10 mots : étapes visibles, étapes masquées, liste récitée un
+  autre jour.
+- Refaire la même liste aussitôt (« Même liste ») ne compte ni pour les records, ni pour les étoiles, ni pour les étapes.
+
+## Sur téléphone, pendant une partie
+
+`ui/gameMode.js` garde l'écran allumé (Wake Lock) et retient le geste « retour » : il quitte la partie, après
+confirmation, au lieu de fermer l'appli. Pour cela, on ajoute une entrée à l'historique du navigateur au début.
+
+Sur le plateau (`panels.js`), un doigt a droit à un peu d'imprécision : 10 px de tremblement, et 22 px autour d'une
+pastille. Un geste à deux doigts n'est jamais un clic.
 
 ## Tourner la vue
 
@@ -293,6 +344,9 @@ choix retenu dans localStorage `palais-quality`). Réglages dans `QUALITY` (scen
 - ombres plus fines (carte des ombres de 4096 pixels de côté au lieu de 2048) ;
 - résolution plafonnée à ×2 au lieu de ×1,5 (la résolution adaptative redescend si ça rame) ;
 - cheminées, arbres et noms de rues visibles 1,8 fois plus loin.
+
+Changer la taille ou la résolution du canvas efface son image : on redessine toujours dans le même tour de boucle
+(`redraw`, dans `scene3d.js`), sinon l'écran clignote.
 
 Les ombres sont calculées une seule fois par quartier (`shadowMap.autoUpdate = false`) : à chaque
 image, on ne fait que les lire. C'est pour cela qu'elles restent allumées en qualité normale.

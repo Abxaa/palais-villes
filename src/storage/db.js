@@ -13,6 +13,7 @@
 //   magasin « places » : un enregistrement par lieu, clé = id
 //   magasin « meta »   : « order » = liste des id, c'est-à-dire l'ordre du parcours
 //                        « itineraries » = { code du quartier: étapes } (entraînement)
+//                        « training » = { games, lists } : les progrès (game/progress.js)
 //
 // Les données restent dans CE navigateur, sur CET ordinateur. Elles sont
 // effacées si l'on vide les données du site. L'export JSON sert de sauvegarde.
@@ -110,18 +111,24 @@ export async function saveChanges({ put = [], remove = [], order = null }) {
   await transactionDone(tx);
 }
 
-/** Les itinéraires d'entraînement : { code du quartier: [{ id, name, lng, lat }] }. */
-export async function loadItineraries() {
+async function readMeta(key) {
   const db = await getDb();
-  return (await request(db.transaction('meta', 'readonly').objectStore('meta').get('itineraries'))) ?? {};
+  return (await request(db.transaction('meta', 'readonly').objectStore('meta').get(key))) ?? {};
 }
-
-export async function saveItineraries(itineraries) {
+async function writeMeta(key, value) {
   const db = await getDb();
   const tx = db.transaction('meta', 'readwrite');
-  tx.objectStore('meta').put(itineraries, 'itineraries');
+  tx.objectStore('meta').put(value, key);
   await transactionDone(tx);
 }
+
+/** Les itinéraires d'entraînement : { code du quartier: [{ id, name, lng, lat }] }. */
+export const loadItineraries = () => readMeta('itineraries');
+export const saveItineraries = (itineraries) => writeMeta('itineraries', itineraries);
+
+/** Les progrès : { games, lists }. */
+export const loadTraining = () => readMeta('training');
+export const saveTraining = (training) => writeMeta('training', training);
 
 /**
  * Demande au navigateur de ne pas effacer nos données s'il manque de place.

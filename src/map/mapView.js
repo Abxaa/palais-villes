@@ -28,6 +28,7 @@ const PARIS = { center: [2.3488, 48.8534], zoom: 13 }; // [longitude, latitude]
  *   onMarkerClick: (id: string) => void,
  *   onMarkerMoved: (id: string, lngLat: {lng: number, lat: number}) => void,
  *   onQuarterOpen: (code: number) => void,   // « Ouvrir le plateau » d'un quartier
+ *   onQuarterTrain: (code: number) => void,  // « S'entraîner ici »
  * }} handlers
  */
 export function createMapView(container, handlers) {
@@ -57,10 +58,12 @@ export function createMapView(container, handlers) {
     if (!addMode) showQuarterPopup(e);
   });
 
-  // --- Les quartiers : survol et bulle « Ouvrir le plateau » -------------------
+  // --- Les quartiers : survol, avancement et bulle -------------------------------
   //
   // Les 80 quartiers de Paris sont une couche de la carte : MapLibre les
-  // dessine lui-même, comme les rues, à partir du fichier GeoJSON.
+  // dessine lui-même, comme les rues, à partir du fichier GeoJSON. Plus un
+  // quartier est vert, mieux vous le savez ; celui de l'entraînement a un
+  // contour épais.
 
   map.on('load', () => {
     map.addSource('quartiers', {
@@ -74,17 +77,46 @@ export function createMapView(container, handlers) {
       source: 'quartiers',
       paint: {
         'fill-color': '#069e2d',
-        // « feature-state » : un état que l'on change depuis le code (ici, survolé ou non)
-        'fill-opacity': ['case', ['boolean', ['feature-state', 'hover'], false], 0.14, 0],
+        // « feature-state » : un état que l'on change depuis le code (survolé, avancement…)
+        'fill-opacity': ['+',
+          ['case', ['boolean', ['feature-state', 'hover'], false], 0.12, 0],
+          ['*', 0.1, ['number', ['feature-state', 'level'], 0]],
+        ],
       },
     });
     map.addLayer({
       id: 'quartiers-line',
       type: 'line',
       source: 'quartiers',
-      paint: { 'line-color': '#058e3f', 'line-opacity': 0.5, 'line-width': 1.2 },
+      paint: {
+        'line-color': '#058e3f',
+        'line-opacity': ['case', ['boolean', ['feature-state', 'chosen'], false], 1, 0.5],
+        'line-width': ['case', ['boolean', ['feature-state', 'chosen'], false], 3.5, 1.2],
+      },
     });
+    ready = true;
+    applyTraining();
   });
+
+  let ready = false; // la couche des quartiers n'existe qu'une fois la carte chargée
+  let training = { levels: new Map(), chosen: null };
+  /** @param {{ levels?: Map<number, number>, chosen?: number }} next  levels : code du quartier → 0 (jamais vu) à 4 (trois étoiles) */
+  function setTraining(next) {
+    training = { ...training, ...next };
+    applyTraining();
+  }
+  function applyTraining() {
+    if (!ready) return;
+    map.removeFeatureState({ source: 'quartiers' });
+    const codes = new Set([...training.levels.keys(), ...(training.chosen === null ? [] : [training.chosen])]);
+    for (const code of codes) {
+      map.setFeatureState({ source: 'quartiers', id: code }, { level: training.levels.get(code) ?? 0, chosen: code === training.chosen });
+    }
+  }
+  /** Cadre la carte sur un quartier. */
+  function showQuarter({ bbox }) {
+    map.fitBounds([[bbox.minLng, bbox.minLat], [bbox.maxLng, bbox.maxLat]], { padding: 30, maxZoom: 16 });
+  }
 
   let hovered = null;
   const setHover = (code) => {
@@ -114,15 +146,18 @@ export function createMapView(container, handlers) {
     title.textContent = nom;
     const sub = document.createElement('span');
     sub.textContent = arrondissement === 1 ? '1er arrondissement' : `${arrondissement}e arrondissement`;
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn btn-primary btn-small';
-    button.textContent = 'Ouvrir le plateau';
-    button.addEventListener('click', () => {
-      popup.remove();
-      handlers.onQuarterOpen(code);
-    });
-    box.append(title, sub, button);
+    const action = (label, className, run) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `btn btn-small ${className}`;
+      button.textContent = label;
+      button.addEventListener('click', () => {
+        popup.remove();
+        run(code);
+      });
+      return button;
+    };
+    box.append(title, sub, action('S’entraîner ici', 'btn-primary', handlers.onQuarterTrain), action('Ouvrir le plateau', '', handlers.onQuarterOpen));
     popup.setLngLat(e.lngLat).setDOMContent(box).addTo(map);
   }
 
@@ -222,7 +257,7 @@ export function createMapView(container, handlers) {
   /** La carte a changé de taille (panneau plié ou déplié). */
   const resize = () => map.resize();
 
-  return { map, render, setAddMode, flyTo, fitPlaces, getCenter, resize };
+  return { map, render, setAddMode, flyTo, fitPlaces, getCenter, resize, setTraining, showQuarter };
 }
 
 /** Boutons ↺ ↻ pour tourner la carte, au style des boutons de MapLibre. */

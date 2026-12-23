@@ -17,9 +17,14 @@ import { createAutosave } from './storage/autosave.js';
 import { exportPalace, parsePalaceFile, ImportError } from './storage/exportImport.js';
 import { describeLocation } from './utils/geocode.js';
 import { loadQuarters, findQuarterAt } from './city3d/quarters.js';
+import { createTrainingSetup } from './game/setup.js';
 import { createWordGame } from './game/wordGame.js';
+import { createPlaceQuiz } from './game/placeQuiz.js';
+import { createProgressView } from './game/progressView.js';
+import * as progress from './game/progress.js';
 import * as itineraries from './itinerary/itineraries.js';
 import { createItineraryEditor } from './itinerary/editor.js';
+import { createGameMode } from './ui/gameMode.js';
 
 // --- Hors ligne ----------------------------------------------------------------------
 //
@@ -85,6 +90,7 @@ function setAddMode(on) {
 function addPlaceAt(lngLat) {
   const place = store.addPlace(lngLat);
   setAddMode(false);
+  sidebar.showTab('places', { remember: false });
   sidebar.focusTitle();
   locatePlace(place.id);
 }
@@ -147,13 +153,25 @@ const mapView = createMapView(document.getElementById('map'), {
   },
   // « Ouvrir le plateau » dans la bulle d'un quartier
   onQuarterOpen: (code) => setView('3d', { quarterCode: code }),
-  onMarkerClick: (id) => store.selectPlace(id),
+  // « S'entraîner ici »
+  onQuarterTrain(code) {
+    setup.choose(code);
+    sidebar.showTab('train');
+    setSidebarCollapsed(false);
+  },
+  onMarkerClick: openPlace,
   onMarkerMoved(id, lngLat) {
     store.updatePlace(id, lngLat);
     store.selectPlace(id);
     locatePlace(id); // nouvelle adresse
   },
 });
+
+/** Ouvre la fiche d'un lieu touché sur la carte ou sur le plateau. */
+function openPlace(id) {
+  store.selectPlace(id);
+  if (id !== null) sidebar.showTab('places', { remember: false });
+}
 
 /** Montre un lieu dans la vue active (la carte 2D suit toujours). */
 function showPlace(place, { route = false, from = null } = {}) {
@@ -225,16 +243,16 @@ const sidebar = createSidebar(document.getElementById('sidebar'), {
   },
   async onExport() {
     try {
-      await exportPalace(store.getState().places, itineraries.all());
+      await exportPalace(store.getState().places, itineraries.all(), progress.all());
     } catch (err) {
       console.error(err);
       alert('L’export a échoué.');
     }
   },
   async onImportFile(file) {
-    let records, routes;
+    let records, routes, training;
     try {
-      ({ places: records, itineraries: routes } = await parsePalaceFile(file));
+      ({ places: records, itineraries: routes, training } = await parsePalaceFile(file));
     } catch (err) {
       if (!(err instanceof ImportError)) console.error(err);
       alert(`Import impossible : ${err instanceof ImportError ? err.message : 'erreur inattendue.'}`);
@@ -252,9 +270,10 @@ const sidebar = createSidebar(document.getElementById('sidebar'), {
     }
     try {
       await itineraries.merge(routes);
+      if (training) await progress.merge(training);
     } catch (err) {
       console.error(err);
-      alert('Les itinéraires n’ont pas pu être enregistrés dans ce navigateur.');
+      alert('Les itinéraires et les progrès n’ont pas pu être enregistrés dans ce navigateur.');
     }
     if (records.length === 0) return; // un fichier sans lieux ne doit pas effacer les vôtres
     store.replaceAll(records); // l'autosave enregistre le nouveau contenu, le parcours s'arrête de lui-même
@@ -282,13 +301,19 @@ function setSidebarCollapsed(collapsed, { remember = true } = {}) {
   sidebarToggle.textContent = collapsed ? '▶' : '◀';
   sidebarToggle.title = collapsed ? 'Afficher le panneau' : 'Masquer le panneau (plein écran)';
   sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
-  sheetLabel.textContent = collapsed ? '▴ Palais des villes' : '▾ Réduire';
+  renderSheetLabel();
   sheetHandle.setAttribute('aria-expanded', String(!collapsed));
   mapView.resize();
   if (!remember) return;
   try {
     localStorage.setItem(SIDEBAR_KEY, collapsed ? '1' : '0');
   } catch { /* stockage indisponible : tant pis, ce n'est qu'un confort */ }
+}
+/** Panneau replié : la poignée rappelle s'il y a des listes à réciter. */
+function renderSheetLabel() {
+  const due = progress.dueLists().length;
+  sheetLabel.textContent = !appEl.classList.contains('sidebar-collapsed') ? '▾ Réduire'
+    : `▴ Palais des villes${due > 0 ? ` · ${due} liste${due > 1 ? 's' : ''} à réciter` : ''}`;
 }
 const toggleSidebar = () => setSidebarCollapsed(!appEl.classList.contains('sidebar-collapsed'));
 sidebarToggle.addEventListener('click', toggleSidebar);
@@ -313,6 +338,7 @@ let sidebarWasCollapsed = false;
  * in-game, voir styles.css).
  */
 function setGameLayout(active) {
+  gameMode.set(active);
   if (active) {
     sidebarWasCollapsed = appEl.classList.contains('sidebar-collapsed');
     appEl.classList.add('in-game');
@@ -331,11 +357,24 @@ function onTrainingChange(active) {
   setGameLayout(active);
 }
 
-// --- Entraînement « liste de mots » ------------------------------------------------
+// L'écran reste allumé, et le geste « retour » du téléphone quitte la partie, pas l'appli.
+const gameMode = createGameMode({ onBack: leaveBoard });
+
+/** Quitte ce qui occupe le plateau. Vaut false si l'on préfère rester. */
+function leaveBoard() {
+  if (itineraryEditor.isActive()) itineraryEditor.escape(); // peut seulement annuler un ajout en cours
+  else if (placeQuiz.isActive()) placeQuiz.stop();
+  else if (cityView?.isTraining()) cityView.stopTraining();
+  else if (wordGame.isActive()) return wordGame.leave();
+  return !itineraryEditor.isActive();
+}
+
+// --- Entraînement dans un quartier ---------------------------------------------------
 //
-// Le plateau du secteur choisi s'ouvre, vide (vos lieux sont masqués), et le
-// panneau de gauche se replie pour laisser toute la place au quartier. Les
-// étapes de l'itinéraire du quartier peuvent y être affichées.
+// Deux exercices : « liste de mots » (game/wordGame.js) et « Où est… ? »
+// (game/placeQuiz.js). Le plateau du secteur choisi s'ouvre, vide (vos lieux sont
+// masqués), et le panneau de gauche se replie pour laisser toute la place au
+// quartier. Les étapes de l'itinéraire peuvent y être affichées.
 
 /** Ouvre un quartier en plein écran. Vaut true quand le plateau est affiché. */
 async function openBoard(quarter, { wait = true } = {}) {
@@ -356,6 +395,12 @@ const stepBoard = {
   nameAt: (lngLat) => cityView?.nameAt(lngLat) ?? 'Étape',
   frameBoard: () => cityView?.frameBoard(),
   overview: () => cityView?.overview(),
+  // Pour « Où est… ? »
+  placesToFind: (steps) => cityView?.quiz.placesToFind(steps) ?? [],
+  distanceTo: (place, point) => cityView.quiz.distanceTo(place, point),
+  tolerance: () => cityView.quiz.tolerance(),
+  mark: (item) => cityView?.quiz.mark(item),
+  bringIntoView: (place) => cityView?.quiz.bringIntoView(place),
 };
 function clearSteps() {
   cityView?.setRouteStep(null);
@@ -372,21 +417,84 @@ const itineraryEditor = createItineraryEditor({
   },
 });
 
+/** Fin d'une partie : le plateau et vos lieux reviennent. */
+function closeBoard() {
+  clearSteps();
+  cityView?.setPlacesHidden(false);
+  setGameLayout(false);
+  progressView.render(); // la partie n'est plus « interrompue »
+}
+
 const wordGame = createWordGame({
-  setup: document.getElementById('word-game-setup'),
   box: document.getElementById('word-game'),
   board: stepBoard,
-  onEditRoute: (quarter, options) => itineraryEditor.open(quarter, options),
   async onStart(quarter, options) {
     const ok = await openBoard(quarter, options);
     if (wordGame.isActive()) cityView?.setPlacesHidden(true);
     return ok;
   },
-  onExit() {
-    clearSteps();
-    cityView?.setPlacesHidden(false);
-    setGameLayout(false);
+  onExit: closeBoard,
+});
+
+const placeQuiz = createPlaceQuiz({
+  box: document.getElementById('place-quiz'),
+  board: stepBoard,
+  onStart: openBoard,
+  onExit: closeBoard,
+});
+
+/** Lance un exercice, après avoir quitté celui qui serait en cours. */
+function launch(run) {
+  if (leaveBoard()) run();
+}
+
+const setup = createTrainingSetup(document.getElementById('word-game-setup'), {
+  onStartWords: (quarter, { count, timeLimit, route }) => launch(() => {
+    const steps = () => (route === 'none' ? [] : itineraries.get(quarter.code));
+    const start = () => wordGame.start({ quarter, count, timeLimit, route, steps: steps() });
+    // Une étape par mot : s'il en manque, on passe d'abord par l'itinéraire.
+    if (route !== 'none' && steps().length < count) itineraryEditor.open(quarter, { count, start });
+    else start();
+  }),
+  onStartPlaces: (quarter) => launch(() => placeQuiz.start(quarter)),
+  onEditRoute: (quarter, count) => launch(() => itineraryEditor.open(quarter, { count })),
+  onQuarter(quarter, { show }) {
+    mapView.setTraining({ chosen: quarter.code });
+    if (show) mapView.showQuarter(quarter); // où est-il dans Paris ?
   },
+});
+
+const progressView = createProgressView({
+  todo: document.getElementById('wg-todo'),
+  section: document.getElementById('wg-progress'),
+  getSaved: () => (wordGame.isActive() ? null : wordGame.saved()),
+  onResume: () => launch(wordGame.resume),
+  onDropSaved: wordGame.dropSaved,
+  onRecite: (list, quarter) => launch(() => wordGame.recite(list, quarter)),
+  onPick(code) {
+    setup.choose(code, { show: true });
+    document.getElementById('word-game-setup').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  },
+});
+
+/** Les progrès se voient aussi sur la carte, sur l'onglet et sur la poignée du panneau. */
+function showProgress() {
+  const levels = new Map(Object.keys(itineraries.all()).map((code) => [Number(code), 1]));
+  for (const code of new Set(progress.all().games.map((g) => g.quarter))) {
+    levels.set(code, 1 + progress.starsOf(code).filter(Boolean).length);
+  }
+  mapView.setTraining({ levels });
+  sidebar.setDue(progress.dueLists().length);
+  sidebar.setHasTraining(levels.size > 0 || !progress.isEmpty());
+  renderSheetLabel();
+}
+progress.subscribe(showProgress);
+itineraries.subscribe(showProgress);
+// Une appli restée ouverte la nuit : de nouvelles listes sont peut-être à réciter.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  showProgress();
+  progressView.render();
 });
 
 // --- Bascule entre carte 2D et plateau 3D -------------------------------------
@@ -422,7 +530,7 @@ async function setView(view, { quarterCode = null } = {}) {
     try {
       cityViewPromise ??= import('./city3d/cityView.js')
         .then((m) => m.createCityView(view3dEl, {
-          onPlaceClick: (id) => store.selectPlace(id),
+          onPlaceClick: openPlace,
           onBoardAdd: addPlaceAt,
           onTrainingChange,
         }))
@@ -459,8 +567,7 @@ async function setView(view, { quarterCode = null } = {}) {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (itineraryEditor.isActive()) itineraryEditor.escape();
-    else if (cityView?.isTraining()) cityView.stopTraining();
+    if (itineraryEditor.isActive() || placeQuiz.isActive() || cityView?.isTraining()) leaveBoard();
     else if (addMode) setAddMode(false);
     else if (player.isActive()) player.stop();
     return;
@@ -520,11 +627,12 @@ try {
   autosave.onChange(store.getState());
   if (!autosave.hasPendingChanges()) sidebar.setSaveStatus('saved');
   if (loaded.length > 0) mapView.fitPlaces(loaded);
-  itineraries.subscribe(() => {
-    sidebar.setHasItineraries(Object.keys(itineraries.all()).length > 0);
-    db.requestPersistence();
-  });
-  await itineraries.load();
+  await Promise.all([itineraries.load(), progress.load()]);
+  // Itinéraires et progrès méritent aussi un stockage « persistant ».
+  const protect = () => db.requestPersistence();
+  itineraries.subscribe(protect);
+  progress.subscribe(protect);
+  if (Object.keys(itineraries.all()).length > 0 || !progress.isEmpty()) protect();
 } catch (err) {
   console.error('Stockage local indisponible', err);
   sidebar.setSaveStatus('unavailable');

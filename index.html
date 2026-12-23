@@ -23,98 +23,120 @@
           <p class="subtitle">Paris</p>
         </header>
 
-        <button id="add-place-btn" class="btn btn-primary" type="button">+ Ajouter un lieu</button>
-        <p id="add-hint" class="hint" hidden>Cliquez sur la carte ou sur le plateau pour poser le lieu. Échap pour annuler.</p>
+        <!-- Deux onglets : s'entraîner, ou s'occuper de ses propres lieux -->
+        <div class="side-tabs" role="tablist" aria-label="Panneau">
+          <button type="button" role="tab" data-side-tab="train" aria-selected="true" aria-controls="side-train">Entraînement<span id="due-badge" class="due-badge" hidden></span></button>
+          <button type="button" role="tab" data-side-tab="places" aria-selected="false" aria-controls="side-places">Mes lieux</button>
+        </div>
 
-        <!-- Parcours : rejoue les lieux dans l'ordre de la liste -->
-        <section class="route" aria-label="Parcours">
-          <button id="route-play" class="btn" type="button">▶ Rejouer le parcours</button>
-          <div id="route-player" class="route-player" hidden>
-            <button id="route-prev" class="btn" type="button" aria-label="Étape précédente">◀</button>
-            <span id="route-step" class="route-step"></span>
-            <button id="route-next" class="btn" type="button" aria-label="Étape suivante">▶</button>
-            <button id="route-stop" class="btn" type="button" aria-label="Arrêter le parcours">✕</button>
-          </div>
-          <p id="route-keys" class="hint" hidden>Flèches ← → ou Espace pour avancer, Échap pour arrêter.</p>
-        </section>
+        <div id="side-train" class="side-page" role="tabpanel">
+          <!-- Ce qui attend : partie interrompue, listes à réciter (game/progressView.js) -->
+          <div id="wg-todo" class="todo" hidden></div>
 
-        <!-- Entraînement « liste de mots » (game/wordGame.js) -->
-        <section id="word-game-setup" class="word-game-setup" aria-label="Entraînement">
-          <h2 class="list-title">Entraînement · liste de mots</h2>
-          <p class="hint">Des mots tirés au hasard, à retenir dans un quartier vide. Ensuite, vous vérifiez.</p>
-          <div class="wg-settings">
-            <label class="field"><span>Nombre</span>
-              <select id="wg-count"><option value="10">10 mots</option><option value="20" selected>20 mots</option><option value="30">30 mots</option><option value="40">40 mots</option><option value="50">50 mots</option><option value="60">60 mots</option><option value="70">70 mots</option><option value="80">80 mots</option><option value="90">90 mots</option><option value="100">100 mots</option><option value="150">150 mots</option><option value="200">200 mots</option></select></label>
-            <label class="field"><span>Temps</span>
-              <select id="wg-time"><option value="0">Sans limite</option><option value="1">1 min</option><option value="2">2 min</option><option value="3">3 min</option><option value="5" selected>5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="20">20 min</option><option value="30">30 min</option></select></label>
-          </div>
-          <label class="field"><span>Secteur (votre palais)</span>
-            <select id="wg-quarter"><option value="">Chargement…</option></select></label>
-          <label class="field"><span>Itinéraire <small class="field-hint">· une étape par mot</small></span>
-            <select id="wg-route">
-              <option value="shown" selected>Étapes visibles</option>
-              <option value="hidden">Étapes masquées (de mémoire)</option>
-              <option value="none">Sans itinéraire</option>
-            </select></label>
-          <div class="wg-route-row">
-            <span id="wg-route-info" class="hint"></span>
-            <button id="wg-route-edit" class="btn btn-small" type="button">Préparer</button>
-          </div>
-          <button id="wg-start" class="btn btn-primary" type="button">🧠 Commencer</button>
-        </section>
-
-        <!-- Éditeur du lieu sélectionné : caché tant que rien n'est sélectionné -->
-        <section id="place-editor" class="editor" hidden>
-          <label class="field">
-            <span>Titre <small class="field-hint">· le mot en français</small></span>
-            <input id="editor-title" type="text" placeholder="ex. état d'esprit" />
-          </label>
-
-          <!-- Notes : la traduction japonaise, avec le clavier japonais (ui/kanaInput.js) -->
-          <div class="field">
-            <div class="field-head">
-              <label for="editor-notes">Notes <small class="field-hint">· la traduction japonaise</small></label>
-              <button id="kana-toggle" class="btn btn-small kana-toggle" type="button" aria-pressed="true">あ</button>
+          <!-- Réglages de l'entraînement (game/setup.js) -->
+          <section id="word-game-setup" class="word-game-setup" aria-label="Réglages de l'entraînement">
+            <div class="exercises" role="radiogroup" aria-label="Exercice">
+              <button type="button" role="radio" data-exercise="words" aria-checked="true">🧠 Liste de mots</button>
+              <button type="button" role="radio" data-exercise="places" aria-checked="false">📍 Où est… ?</button>
             </div>
-            <textarea id="editor-notes" rows="3" lang="ja" spellcheck="false" autocomplete="off"
-              placeholder="Tapez en romaji (kimochi → きもち), puis choisissez le mot dans la liste"></textarea>
-            <ul id="kana-candidates" class="kana-candidates" role="listbox" aria-label="Mots proposés" hidden></ul>
-            <label class="check">
-              <input id="kana-reading" type="checkbox" checked />
-              Ajouter la lecture : 気持ち（きもち）
+            <label class="wg-field"><span>Secteur (votre palais)</span>
+              <select id="wg-quarter"><option value="">Chargement…</option></select></label>
+            <div class="wg-settings" data-for="words">
+              <label class="wg-field"><span>Nombre</span>
+                <select id="wg-count"><option value="10">10 mots</option><option value="20" selected>20 mots</option><option value="30">30 mots</option><option value="40">40 mots</option><option value="50">50 mots</option><option value="60">60 mots</option><option value="70">70 mots</option><option value="80">80 mots</option><option value="90">90 mots</option><option value="100">100 mots</option><option value="150">150 mots</option><option value="200">200 mots</option></select></label>
+              <label class="wg-field"><span>Temps</span>
+                <select id="wg-time"><option value="0">Sans limite</option><option value="1">1 min</option><option value="2">2 min</option><option value="3">3 min</option><option value="5" selected>5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="20">20 min</option><option value="30">30 min</option></select></label>
+            </div>
+            <div data-for="words">
+              <label class="wg-field"><span>Itinéraire (une étape par mot)</span>
+                <select id="wg-route">
+                  <option value="shown" selected>Étapes visibles</option>
+                  <option value="hidden">Étapes masquées (de mémoire)</option>
+                  <option value="none">Sans itinéraire</option>
+                </select></label>
+              <div class="wg-route-row">
+                <span id="wg-route-info" class="hint"></span>
+                <button id="wg-route-edit" class="btn btn-small" type="button">Préparer</button>
+              </div>
+            </div>
+            <button id="wg-start" class="btn btn-primary" type="button">Commencer</button>
+            <p id="wg-note" class="hint" hidden></p>
+            <p id="wg-about" class="hint"></p>
+          </section>
+
+          <!-- Listes gardées et progrès (game/progressView.js) -->
+          <section id="wg-progress" class="progress" aria-label="Vos progrès" hidden></section>
+        </div>
+
+        <div id="side-places" class="side-page" role="tabpanel" hidden>
+          <button id="add-place-btn" class="btn btn-primary" type="button">+ Ajouter un lieu</button>
+          <p id="add-hint" class="hint" hidden>Cliquez sur la carte ou sur le plateau pour poser le lieu. Échap pour annuler.</p>
+
+          <!-- Parcours : rejoue les lieux dans l'ordre de la liste -->
+          <section class="route" aria-label="Parcours">
+            <button id="route-play" class="btn" type="button">▶ Rejouer le parcours</button>
+            <div id="route-player" class="route-player" hidden>
+              <button id="route-prev" class="btn" type="button" aria-label="Étape précédente">◀</button>
+              <span id="route-step" class="route-step"></span>
+              <button id="route-next" class="btn" type="button" aria-label="Étape suivante">▶</button>
+              <button id="route-stop" class="btn" type="button" aria-label="Arrêter le parcours">✕</button>
+            </div>
+            <p id="route-keys" class="hint" hidden>Flèches ← → ou Espace pour avancer, Échap pour arrêter.</p>
+          </section>
+
+          <!-- Éditeur du lieu sélectionné : caché tant que rien n'est sélectionné -->
+          <section id="place-editor" class="editor" hidden>
+            <label class="field">
+              <span>Titre <small class="field-hint">· le mot en français</small></span>
+              <input id="editor-title" type="text" placeholder="ex. état d'esprit" />
             </label>
-            <small class="field-hint">↑ ↓ pour choisir, Entrée pour valider, Échap pour garder les kana. Dictionnaire : JMdict (EDRDG, CC BY-SA 4.0).</small>
-          </div>
 
-          <label class="field">
-            <span>Endroit <small class="field-hint">· rempli automatiquement</small></span>
-            <textarea id="editor-location" rows="3" placeholder="L'adresse apparaît ici quand vous posez le lieu"></textarea>
-          </label>
-
-          <div class="field">
-            <span>Image</span>
-            <img id="editor-image" class="editor-image" alt="" hidden />
-            <div class="row">
-              <!-- Le vrai <input type="file"> est caché ; le <label> sert de bouton cliquable -->
-              <label class="btn">
-                Choisir une image…
-                <input id="editor-file" type="file" accept="image/*" hidden />
+            <!-- Notes : la traduction japonaise, avec le clavier japonais (ui/kanaInput.js) -->
+            <div class="field">
+              <div class="field-head">
+                <label for="editor-notes">Notes <small class="field-hint">· la traduction japonaise</small></label>
+                <button id="kana-toggle" class="btn btn-small kana-toggle" type="button" aria-pressed="true">あ</button>
+              </div>
+              <textarea id="editor-notes" rows="3" lang="ja" spellcheck="false" autocomplete="off"
+                placeholder="Tapez en romaji (kimochi → きもち), puis choisissez le mot dans la liste"></textarea>
+              <ul id="kana-candidates" class="kana-candidates" role="listbox" aria-label="Mots proposés" hidden></ul>
+              <label class="check">
+                <input id="kana-reading" type="checkbox" checked />
+                Ajouter la lecture : 気持ち（きもち）
               </label>
-              <button id="editor-remove-image" class="btn" type="button" hidden>Retirer</button>
+              <small class="field-hint">↑ ↓ pour choisir, Entrée pour valider, Échap pour garder les kana. Dictionnaire : JMdict (EDRDG, CC BY-SA 4.0).</small>
             </div>
-          </div>
 
-          <p id="editor-coords" class="coords"></p>
-          <p class="hint">Astuce : faites glisser le marqueur pour déplacer le lieu.</p>
+            <label class="field">
+              <span>Endroit <small class="field-hint">· rempli automatiquement</small></span>
+              <textarea id="editor-location" rows="3" placeholder="L'adresse apparaît ici quand vous posez le lieu"></textarea>
+            </label>
 
-          <div class="row row-end">
-            <button id="editor-delete" class="btn btn-danger" type="button">Supprimer</button>
-            <button id="editor-close" class="btn" type="button">Fermer</button>
-          </div>
-        </section>
+            <div class="field">
+              <span>Image</span>
+              <img id="editor-image" class="editor-image" alt="" hidden />
+              <div class="row">
+                <!-- Le vrai <input type="file"> est caché ; le <label> sert de bouton cliquable -->
+                <label class="btn">
+                  Choisir une image…
+                  <input id="editor-file" type="file" accept="image/*" hidden />
+                </label>
+                <button id="editor-remove-image" class="btn" type="button" hidden>Retirer</button>
+              </div>
+            </div>
 
-        <h2 class="list-title">Lieux, dans l'ordre du parcours</h2>
-        <ul id="place-list" class="place-list"></ul>
+            <p id="editor-coords" class="coords"></p>
+            <p class="hint">Astuce : faites glisser le marqueur pour déplacer le lieu.</p>
+
+            <div class="row row-end">
+              <button id="editor-delete" class="btn btn-danger" type="button">Supprimer</button>
+              <button id="editor-close" class="btn" type="button">Fermer</button>
+            </div>
+          </section>
+
+          <h2 class="list-title">Lieux, dans l'ordre du parcours</h2>
+          <ul id="place-list" class="place-list"></ul>
+        </div>
 
         <section class="storage" aria-label="Sauvegarde">
           <h2 class="list-title">Sauvegarde</h2>
@@ -125,9 +147,9 @@
               Importer…
               <input id="import-file" type="file" accept=".json,application/json" hidden />
             </label>
-            <button id="delete-all-btn" class="btn btn-small btn-danger" type="button">Tout supprimer</button>
+            <button id="delete-all-btn" class="btn btn-small btn-danger" type="button">Supprimer mes lieux</button>
           </div>
-          <p class="hint">Vos lieux restent dans ce navigateur. Exportez-les régulièrement, avec vos itinéraires, pour les garder en lieu sûr ou les ouvrir ailleurs.</p>
+          <p class="hint">Tout reste dans ce navigateur. Exportez de temps en temps, pour garder une copie en lieu sûr ou l’ouvrir ailleurs : le fichier contient vos lieux, vos itinéraires et vos progrès.</p>
         </section>
       </aside>
 
@@ -164,6 +186,8 @@
           <div id="training" class="training" role="region" aria-label="Entraînement" aria-live="polite" hidden></div>
           <!-- Encart de l'entraînement « liste de mots » (game/wordGame.js) -->
           <div id="word-game" class="training word-game" role="region" aria-label="Liste de mots" hidden></div>
+          <!-- Encart de l'exercice « Où est… ? » (game/placeQuiz.js) -->
+          <div id="place-quiz" class="training word-game place-quiz" role="region" aria-label="Où est… ?" aria-live="polite" hidden></div>
           <!-- Encart de l'itinéraire d'un quartier (itinerary/editor.js) -->
           <div id="itinerary" class="training word-game itinerary" role="region" aria-label="Itinéraire" hidden></div>
           <p id="help3d" class="help3d">Glisser : se déplacer · Clic droit ou Ctrl + glisser : pivoter · Molette : zoom</p>

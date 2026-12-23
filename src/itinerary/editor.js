@@ -9,6 +9,7 @@
 // les fonctions viennent de cityView.js.
 
 import * as itineraries from './itineraries.js';
+import * as progress from '../game/progress.js';
 import { button, el } from '../ui/dom.js';
 
 const MORE = 10; // nombre d'étapes ajoutées par « + 10 étapes »
@@ -152,11 +153,15 @@ export function createItineraryEditor({ box, board, onOpen, onClose }) {
       else if (current) select(null);
       return;
     }
-    if (!lngLat) return; // une carte, ou hors du plateau : on attend un autre toucher
+    if (!lngLat) return; // hors du plateau : on attend un autre toucher
     const place = { ...lngLat, name: board.nameAt(lngLat) };
     if (mode === 'move') {
       mode = null;
-      commit(steps.map((step) => (step.id === current ? { ...step, ...place } : step)));
+      // Un autre endroit est une autre étape : elle repart de zéro, avec un nouvel id.
+      const moved = { id: crypto.randomUUID(), ...place };
+      const next = steps.map((step) => (step.id === current ? moved : step));
+      current = moved.id;
+      commit(next);
       return;
     }
     // Ajout : après l'étape ouverte, ou à la fin.
@@ -193,7 +198,7 @@ export function createItineraryEditor({ box, board, onOpen, onClose }) {
 
   function refresh() {
     if (!quarter || loading) return;
-    board.showSteps({ steps, selectedId: current, onTap });
+    board.showSteps({ steps, selectedId: current, aiming: mode !== null, onTap });
     render();
   }
 
@@ -238,7 +243,8 @@ export function createItineraryEditor({ box, board, onOpen, onClose }) {
     const body = el('div', 'training-body');
     if (message && !current) body.append(el('p', 'hint', message));
     const list = el('ol', 'it-list');
-    steps.forEach((step, i) => list.append(row(step, i)));
+    const tries = progress.triesOf('steps');
+    steps.forEach((step, i) => list.append(row(step, i, tries)));
     body.append(list);
     parts.push(body);
 
@@ -264,7 +270,7 @@ export function createItineraryEditor({ box, board, onOpen, onClose }) {
     input?.select();
   }
 
-  function row(step, i) {
+  function row(step, i, tries) {
     const open = step.id === current;
     const li = el('li', open ? 'is-current' : '');
     if (open && renaming) {
@@ -284,7 +290,14 @@ export function createItineraryEditor({ box, board, onOpen, onClose }) {
     }
     const name = button('', () => select(open ? null : step.id), 'it-name');
     name.append(el('b', '', String(i + 1)), el('span', '', step.name));
+    // Une étape qui perd souvent son mot mérite d'être changée.
+    const marks = tries.get(step.id);
+    const weak = progress.isWeak(marks);
+    if (weak) name.append(el('small', 'it-weak', 'fragile'));
     li.append(name);
+    if (open && weak) {
+      li.append(el('p', 'hint it-advice', `Mot perdu ${marks.length - progress.okIn(marks)} fois sur ${marks.length}. Déplacez cette étape vers un endroit plus marquant, ou remplacez-la.`));
+    }
     if (open) {
       const tools = el('div', 'it-tools');
       const up = button('▲', () => shift(-1), 'btn btn-small', 'Passer avant');
